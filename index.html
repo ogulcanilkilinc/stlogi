@@ -17,6 +17,7 @@
 <body>
   <header id="topbar">
     <div class="brand">STL<span>Ogi</span></div>
+    <button id="btnViewer" title="Görüntüleyici modu: araçları gizle, sadece modele bak">👁 Görüntüleyici</button>
     <button id="btnPanelL" class="mobileOnly" title="Nesneler ve konum paneli">☰ Nesneler</button>
     <button id="btnPanelR" class="mobileOnly" title="Profil, tahmin, kesme ve diğer ayarlar">⚙ Ayarlar</button>
     <button id="btnOpen" class="primary" title="Dosya aç (Ctrl+O)">📂 Aç</button>
@@ -117,6 +118,15 @@
     <div id="dropHint"><span class="desktopOnly">STL / OBJ / 3MF dosyalarını buraya bırakın</span><span class="mobileOnly">Dosya açmak için yukarıdaki 📂 Aç düğmesine dokun</span></div>
     <div id="measureLayer"></div>
     <div id="hud"></div>
+    <div id="viewerBar">
+      <div id="viewerInfo"></div>
+      <div class="vbtns">
+        <button id="vWire" title="Tel kafes görünümü">▦ Tel kafes</button>
+        <button id="vBed" title="Tablayı göster / gizle">▭ Tabla</button>
+        <button id="vSpin" title="Modeli kendiliğinden döndür">⟳ Dön</button>
+        <button id="vFull" title="Tam ekran">⛶ Tam ekran</button>
+      </div>
+    </div>
   </main>
 
   <aside id="right" class="panel">

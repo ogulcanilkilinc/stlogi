@@ -81,6 +81,7 @@ new ResizeObserver(resize).observe(viewportEl);
 
 function loop() {
   requestAnimationFrame(loop);
+  if (controls.autoRotate) { controls.update(); needsRender = true; }
   if (!needsRender) return;
   needsRender = false;
   syncPaintViz();
@@ -108,10 +109,11 @@ function toast(msg, err = false) {
 const nextFrame = () => new Promise((r) => setTimeout(r, 30));
 
 // ---------- Nesne oluşturma ----------
+let wireOn = false; // görüntüleyici: tel kafes
 function createMesh(geom, name, slot = 0) {
   if (!geom.boundsTree) geom.computeBoundsTree();
   const color = slots[slot];
-  const mat = new THREE.MeshStandardMaterial({ color, roughness: 0.6, metalness: 0.05, clippingPlanes: [clipPlane] });
+  const mat = new THREE.MeshStandardMaterial({ color, roughness: 0.6, metalness: 0.05, clippingPlanes: [clipPlane], wireframe: wireOn });
   const mesh = new THREE.Mesh(geom, mat);
   const capColor = new THREE.Color(color).multiplyScalar(0.55);
   const cap = new THREE.Mesh(geom, new THREE.MeshBasicMaterial({ color: capColor, side: THREE.BackSide, clippingPlanes: [clipPlane] }));
@@ -192,8 +194,10 @@ function updateBeds() {
   beds.forEach((g, i) => {
     g.getObjectByName('plateLabel')?.removeFromParent();
     if (n > 1) g.add(plateLabel(i + 1));
+    g.visible = bedsOn;
   });
 }
+let bedsOn = true;
 
 /** Yeni nesne için boş yer bulur (önce 1. plaka; dolduysa sıradaki, gerekirse yeni plaka). */
 function placeOnFreeSpot(o) {
@@ -317,7 +321,7 @@ function updateXformPanel() {
 
 function updateInfo() {
   const el = $('modelInfo');
-  if (!objects.length) { el.innerHTML = 'Model yok. Dosyayı pencereye sürükleyip bırakın.'; return; }
+  if (!objects.length) { el.innerHTML = 'Model yok. Dosyayı pencereye sürükleyip bırakın.'; $('viewerInfo').textContent = 'Model yok — 📂 Aç ile bir STL / OBJ / 3MF seç.'; return; }
   const list = selected.size ? [...selected] : objects;
   const box = new THREE.Box3();
   let vol = 0, area = 0, tris = 0, ov = 0, isl = 0, out = false;
@@ -329,6 +333,7 @@ function updateInfo() {
   }
   const sz = box.getSize(new THREE.Vector3());
   const title = list.length === 1 ? list[0].userData.name : `${list.length} nesne`;
+  $('viewerInfo').innerHTML = `<b>${title}</b><br>${sz.x.toFixed(1)} × ${sz.y.toFixed(1)} × ${sz.z.toFixed(1)} mm · ${(vol / 1000).toFixed(2)} cm³ · ${tris.toLocaleString('tr-TR')} üçgen`;
   el.innerHTML = `<b>${title}</b><br>
     Boyut: <b>${sz.x.toFixed(1)} × ${sz.y.toFixed(1)} × ${sz.z.toFixed(1)}</b> mm<br>
     Hacim: <b>${(vol / 1000).toFixed(2)}</b> cm³ · Yüzey: <b>${(area / 100).toFixed(1)}</b> cm²<br>
@@ -1063,6 +1068,7 @@ async function openFiles(files) {
   attachGizmo();
   onModelChanged();
   setView('iso');
+  if (document.body.classList.contains('viewer')) setView('fit'); // görüntüleyicide modele yaklaş
 }
 // Telefonda dosya seçici uzantıya göre süzünce .stl dosyalarını soluk gösterebiliyor: orada süzmeyi kapat
 if (matchMedia('(pointer: coarse)').matches) $('fileInput').removeAttribute('accept');
@@ -1614,6 +1620,49 @@ if ('launchQueue' in window) {
 }
 if ('serviceWorker' in navigator && import.meta.env.PROD) {
   navigator.serviceWorker.register('./sw.js').catch((err) => console.warn('Service worker kaydedilemedi', err));
+}
+
+// ---------- Görüntüleyici modu (STL viewer): araçlar gizli, sadece bak ----------
+function setViewer(on, save = true) {
+  document.body.classList.toggle('viewer', on);
+  document.body.classList.remove('show-left', 'show-right');
+  $('btnViewer').classList.toggle('active', on);
+  $('btnViewer').textContent = on ? '✏ Düzenle' : '👁 Görüntüleyici';
+  if (on) setMode('select');
+  if (save) { try { localStorage.setItem('stlogi.viewer', on ? '1' : '0'); } catch {} }
+  if (on && objects.length) setView('fit');
+  requestRender();
+}
+$('btnViewer').onclick = () => setViewer(!document.body.classList.contains('viewer'));
+$('vWire').onclick = () => {
+  wireOn = !wireOn;
+  objects.forEach((o) => { o.material.wireframe = wireOn; });
+  $('vWire').classList.toggle('active', wireOn);
+  requestRender();
+};
+$('vBed').onclick = () => {
+  bedsOn = !bedsOn;
+  beds.forEach((g) => (g.visible = bedsOn));
+  $('vBed').classList.toggle('active', bedsOn);
+  requestRender();
+};
+$('vBed').classList.add('active');
+$('vSpin').onclick = () => {
+  controls.autoRotate = !controls.autoRotate;
+  controls.autoRotateSpeed = 2.5;
+  $('vSpin').classList.toggle('active', controls.autoRotate);
+  requestRender();
+};
+controls.addEventListener('start', () => { if (controls.autoRotate) { controls.autoRotate = false; $('vSpin').classList.remove('active'); } });
+if (document.fullscreenEnabled) {
+  $('vFull').onclick = () => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen().catch(() => {}));
+} else $('vFull').hidden = true;
+// Telefonda ilk açılışta görüntüleyici; sonra son seçim hatırlanır
+{
+  let saved = null;
+  try { saved = localStorage.getItem('stlogi.viewer'); } catch {}
+  const phone = matchMedia('(pointer: coarse)').matches && innerWidth <= 900;
+  setViewer(saved === null ? phone : saved === '1', false);
 }
 
 // ---------- Telefon: yan paneller (çekmece) ve Paylaş → STLOgi ----------
