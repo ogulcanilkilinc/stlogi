@@ -176,3 +176,20 @@ body.viewer .vbtns { display: flex; gap: 6px; flex-wrap: wrap; pointer-events: a
 body.viewer .vbtns button { background: #000b; }
 body.viewer .vbtns button.active { background: var(--accent); }
 body.viewer .vbtns button[hidden] { display: none; }
+
+/* ---------- Maliyet / fiyat penceresi ---------- */
+#priceModal { position: fixed; inset: 0; background: #000a; z-index: 20; display: flex; align-items: center; justify-content: center; }
+#priceModal[hidden] { display: none; }
+.pricebox { width: min(860px, 96vw); max-height: 92vh; overflow-y: auto; }
+.pcgrid { display: grid; grid-template-columns: 1.2fr 1fr; gap: 16px; }
+.pccol { min-width: 0; }
+#priceModal:not(.sale) .saleOnly { display: none; }
+#pcResult { margin-top: 6px; }
+#pcResult .sep2 { grid-column: 1 / -1; border-top: 1px solid var(--line); margin: 3px 0; }
+#pcResult .green { color: var(--accent); }
+@media (max-width: 900px) {
+  .pcgrid { grid-template-columns: 1fr; }
+  .pcgrid .pccol:last-child { order: -1; } /* telefonda sonuç üstte */
+  .pricebox { max-height: 96vh; padding: 10px; }
+  #btnPrice { order: 9; }
+}

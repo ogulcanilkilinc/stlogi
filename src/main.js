@@ -18,6 +18,7 @@ import { checkMesh, describeChecks } from './printcheck.js';
 import { makePrimitive, makeText, orientToSurface, FONTS } from './shapes.js';
 import * as lib from './library.js';
 import { packRects } from './pack.js';
+import { PRICE_DEFAULTS, priceQuote, readSliced } from './pricing.js';
 
 // Sahne Z-yukarı (yazıcı koordinatları gibi)
 THREE.Object3D.DEFAULT_UP.set(0, 0, 1);
@@ -1621,6 +1622,108 @@ if ('launchQueue' in window) {
 if ('serviceWorker' in navigator && import.meta.env.PROD) {
   navigator.serviceWorker.register('./sw.js').catch((err) => console.warn('Service worker kaydedilemedi', err));
 }
+
+// ---------- Maliyet ve fiyat ----------
+const PC_FIELDS = {
+  purpose: 'pcPurpose', watt: 'pcWatt', kwh: 'pcKwh', printerCost: 'pcPrinterCost', printerLife: 'pcPrinterLife',
+  maintenance: 'pcMaint', monthlyPrints: 'pcMonthly', failRate: 'pcFail', extra: 'pcExtra', wage: 'pcWage',
+  laborH: 'pcLaborH', profit: 'pcProfit', commission: 'pcCommission', shipping: 'pcShipping', vat: 'pcVat',
+  plates: 'pcPlates', parts: 'pcParts',
+};
+let pcSettings = { ...PRICE_DEFAULTS };
+try { Object.assign(pcSettings, JSON.parse(localStorage.getItem('stlogi.pricing')) || {}); } catch { /* yok say */ }
+const tl = (v) => v.toLocaleString('tr-TR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' ₺';
+let pcLast = null;
+
+function pcFillForm() {
+  for (const [k, id] of Object.entries(PC_FIELDS)) $(id).value = pcSettings[k];
+  $('priceModal').classList.toggle('sale', pcSettings.purpose === 'sale');
+}
+function pcFromScene() {
+  if (!objects.length) { $('pcSource').textContent = 'Sahnede model yok: gram ve süreyi elle gir ya da dilimlenmiş dosya oku.'; return; }
+  const { e, p, ams } = sceneEstimate();
+  $('pcGrams').value = e.grams.toFixed(1);
+  $('pcHours').value = (e.sec / 3600).toFixed(2);
+  $('pcPurge').value = ams.wasteGrams.toFixed(1);
+  if (p.price != null) $('pcFilPrice').value = Math.round(p.price);
+  $('pcSource').textContent = `Kaynak: STLOgi tahmini (${p.material}, ${p.layerH} mm, %${p.infill} doluluk). Kesin değer için dilimlenmiş dosyayı oku.`;
+}
+function pcRender() {
+  for (const [k, id] of Object.entries(PC_FIELDS)) pcSettings[k] = k === 'purpose' ? $(id).value : +$(id).value;
+  try { localStorage.setItem('stlogi.pricing', JSON.stringify(pcSettings)); } catch { /* yok say */ }
+  $('priceModal').classList.toggle('sale', pcSettings.purpose === 'sale');
+  const inp = { ...pcSettings, grams: +$('pcGrams').value, hours: +$('pcHours').value, purgeG: +$('pcPurge').value, filPrice: +$('pcFilPrice').value, material: $('material').value };
+  const q = priceQuote(inp);
+  pcLast = { q, inp };
+  const L = q.lines, k = q.plates > 1 ? ` (×${q.plates} tabla)` : '';
+  const row = (name, v, cls = '') => (v > 0.004 ? `<span class="k ${cls}">${name}</span><span class="v ${cls}">${tl(v * q.plates)}</span>` : '');
+  let h = `
+    ${row('Filament', L.filament)}${row('Renk atığı', L.purge)}
+    ${row(`Elektrik (${q.watt} W)`, L.electricity)}${row('Yazıcı aşınması', L.wear)}${row('Bakım payı', L.maintenance)}
+    ${row('Ek malzeme', L.extra)}${row('Emek', L.labor)}${row('Fire payı', L.fail)}
+    <span class="sep2"></span>
+    <span class="k">Üretim maliyeti${k}</span><span class="v big">${tl(q.costTotal)}</span>
+    ${q.pieces > 1 ? `<span class="k">Parça başı maliyet</span><span class="v">${tl(q.costTotal / q.pieces)}</span>` : ''}`;
+  if (pcSettings.purpose === 'sale') {
+    h += `
+      <span class="sep2"></span>
+      <span class="k">Kâr</span><span class="v">${tl(q.profit)}</span>
+      ${q.shipping > 0 ? `<span class="k">Kargo</span><span class="v">${tl(q.shipping)}</span>` : ''}
+      ${q.commission > 0.004 ? `<span class="k">Platform komisyonu</span><span class="v">${tl(q.commission)}</span>` : ''}
+      ${q.vatAmt > 0.004 ? `<span class="k">KDV</span><span class="v">${tl(q.vatAmt)}</span>` : ''}
+      <span class="sep2"></span>
+      <span class="k">Satış fiyatı (KDV dahil)</span><span class="v big">${tl(q.total)}</span>
+      ${q.pieces > 1 ? `<span class="k">Parça başı satış</span><span class="v">${tl(q.perPiece)}</span>` : ''}
+      <span class="k green">Cebine kalan (kâr + emek)</span><span class="v green">${tl(q.pocket)}</span>`;
+  }
+  $('pcResult').innerHTML = h;
+  const warn = [];
+  if (!(inp.grams > 0) || !(inp.hours > 0)) warn.push('Filament gramı ve baskı süresini gir (ya da sahneden / dosyadan al).');
+  if (!(inp.filPrice > 0)) warn.push('Filament kilogram fiyatı boş.');
+  $('pcWarn').textContent = warn.join(' ');
+}
+$('btnPrice').onclick = () => {
+  pcFillForm();
+  if (!$('pcFilPrice').value) { const p = readParams(); if (p.price != null) $('pcFilPrice').value = Math.round(p.price); }
+  if (!$('pcGrams').value) pcFromScene();
+  $('priceModal').hidden = false;
+  pcRender();
+};
+$('pcClose').onclick = () => ($('priceModal').hidden = true);
+$('priceModal').addEventListener('pointerdown', (e) => { if (e.target === $('priceModal')) $('priceModal').hidden = true; });
+$('priceModal').addEventListener('input', pcRender);
+$('pcFromScene').onclick = () => { pcFromScene(); pcRender(); };
+$('pcFromFile').onclick = () => $('pcFile').click();
+$('pcFile').addEventListener('change', async (e) => {
+  const f = e.target.files[0];
+  e.target.value = '';
+  if (!f) return;
+  try {
+    const r = await readSliced(f);
+    $('pcGrams').value = r.grams.toFixed(1);
+    $('pcHours').value = r.hours.toFixed(2);
+    $('pcPurge').value = 0; // dilimleyicinin gramı renk atığını zaten içerir
+    if (r.plates > 1) $('pcPlates').value = 1; // dosyadaki tüm plakaların toplamı okundu
+    const fil = r.filaments.length ? ' · ' + r.filaments.map((x) => `${x.type} ${x.grams.toFixed(1)} g`).join(', ') : '';
+    $('pcSource').textContent = `Kaynak: ${f.name} — ${r.source}${fil}`;
+    pcRender();
+  } catch (err) {
+    toast(err.message, true);
+  }
+});
+$('pcReset').onclick = () => { pcSettings = { ...PRICE_DEFAULTS, purpose: pcSettings.purpose }; pcFillForm(); pcRender(); };
+$('pcCopy').onclick = async () => {
+  if (!pcLast) return;
+  const { q, inp } = pcLast;
+  const lines = [
+    `STLOgi maliyet özeti — ${new Date().toLocaleDateString('tr-TR')}`,
+    `Filament: ${inp.grams} g${inp.purgeG > 0 ? ` + ${inp.purgeG} g atık` : ''} · Süre: ${formatTime(inp.hours * 3600)} · ${q.plates} tabla × ${q.parts} parça`,
+    `Üretim maliyeti: ${tl(q.costTotal)}${q.pieces > 1 ? ` (parça başı ${tl(q.costTotal / q.pieces)})` : ''}`,
+  ];
+  if (inp.purpose === 'sale') lines.push(`Satış fiyatı (KDV dahil): ${tl(q.total)}${q.pieces > 1 ? ` (parça başı ${tl(q.perPiece)})` : ''}`);
+  try { await navigator.clipboard.writeText(lines.join('\n')); toast('Özet panoya kopyalandı.'); }
+  catch { toast('Kopyalanamadı; tarayıcı izin vermedi.', true); }
+};
 
 // ---------- Görüntüleyici modu (STL viewer): araçlar gizli, sadece bak ----------
 function setViewer(on, save = true) {

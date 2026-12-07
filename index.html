@@ -25,6 +25,7 @@
     <button id="btnExport" title="Seçili (yoksa tümü) STL olarak kaydet">💾 STL Kaydet</button>
     <button id="btn3mf" title="Tüm sahneyi 3MF olarak kaydet: konumlar ve AMS renkleri Bambu Studio'ya taşınır">📦 3MF Kaydet</button>
     <button id="btnLib" title="Kaydettiğin modeller, notlar ve baskı geçmişi">📚 Kütüphane</button>
+    <button id="btnPrice" title="Baskının maliyetini ve satış fiyatını hesapla">💰 Maliyet</button>
     <span class="sep"></span>
     <div class="group" id="modeGroup">
       <button data-mode="select" class="active" title="Seç (Esc)">🖱 Seç</button>
@@ -309,6 +310,73 @@
       </div>
       <div id="libList" class="liblist"></div>
       <div class="note">Modeller yalnızca bu tarayıcıda (bu bilgisayarda) saklanır. Tarayıcı verisini silersen kütüphane de silinir; önemli dosyaların orijinalini sakla.</div>
+    </div>
+  </div>
+
+  <div id="priceModal" class="modal" hidden>
+    <div class="libbox pricebox">
+      <div class="libhead">
+        <h3 style="margin:0">Maliyet ve fiyat</h3>
+        <select id="pcPurpose" style="width:auto">
+          <option value="self">Kendi kullanımım (maliyet)</option>
+          <option value="sale">Satış fiyatı</option>
+        </select>
+        <span style="flex:1"></span>
+        <button id="pcClose">✕</button>
+      </div>
+      <div class="pcgrid">
+        <div class="pccol">
+          <div class="sub">Baskı bilgisi</div>
+          <div class="row wrap">
+            <button class="sm" id="pcFromScene" title="STLOgi'nin bu sahne için yaptığı tahmini kullan">Sahnenin tahmini</button>
+            <button class="sm" id="pcFromFile" title="Bambu Studio'da dilimlediğin .3mf ya da .gcode dosyasından gerçek gram ve süreyi oku">📄 Dilimlenmiş dosyadan oku</button>
+            <input type="file" id="pcFile" accept=".3mf,.gcode,.gco" hidden />
+          </div>
+          <div id="pcSource" class="note"></div>
+          <div class="grid2">
+            <label>Filament (g)<input type="number" id="pcGrams" min="0" step="0.1" /></label>
+            <label>Baskı süresi (saat)<input type="number" id="pcHours" min="0" step="0.05" /></label>
+            <label title="AMS renk değişimi atığı; dilimlenmiş 3MF'de gram zaten bunu içerir">Renk atığı (g)<input type="number" id="pcPurge" min="0" step="0.1" value="0" /></label>
+            <label>Filament (₺/kg)<input type="number" id="pcFilPrice" min="0" step="any" /></label>
+          </div>
+          <div class="sub">Yazıcı ve elektrik</div>
+          <div class="grid2">
+            <label title="A1 baskı sırasında ortalama 80-110 W çeker (ısınma anı hariç)">Ortalama güç (W)<input type="number" id="pcWatt" min="0" /></label>
+            <label title="Faturadaki toplam tutar ÷ toplam kWh">Elektrik (₺/kWh)<input type="number" id="pcKwh" min="0" step="0.01" /></label>
+            <label>Yazıcı fiyatı (₺)<input type="number" id="pcPrinterCost" min="0" /></label>
+            <label title="Yazıcının kendini kaç baskı saatinde ödemesini istiyorsun">Amortisman (saat)<input type="number" id="pcPrinterLife" min="1" /></label>
+            <label title="Nozul, tabla, yağ, temizlik vb.">Aylık bakım (₺)<input type="number" id="pcMaint" min="0" /></label>
+            <label>Ayda kaç baskı<input type="number" id="pcMonthly" min="1" /></label>
+            <label title="Başarısız baskı, kesilen destek, ayar denemeleri için pay">Fire payı (%)<input type="number" id="pcFail" min="0" max="100" /></label>
+            <label title="Mıknatıs, vida, kutu, etiket…">Ek malzeme (₺)<input type="number" id="pcExtra" min="0" step="any" /></label>
+          </div>
+          <div class="saleOnly">
+            <div class="sub">Satış</div>
+            <div class="grid2">
+              <label>Saatlik emek (₺)<input type="number" id="pcWage" min="0" /></label>
+              <label title="Hazırlık, destek temizleme, zımpara, paketleme">Elle çalışma (saat)<input type="number" id="pcLaborH" min="0" step="0.05" /></label>
+              <label>Kâr (%)<input type="number" id="pcProfit" min="0" /></label>
+              <label title="Trendyol, Etsy vb. satış tutarından kestiği oran">Platform komisyonu (%)<input type="number" id="pcCommission" min="0" max="80" step="0.1" /></label>
+              <label>Kargo (₺)<input type="number" id="pcShipping" min="0" step="any" /></label>
+              <label>KDV (%)<input type="number" id="pcVat" min="0" max="50" /></label>
+            </div>
+          </div>
+          <div class="sub">Adet</div>
+          <div class="grid2">
+            <label title="Aynı tablayı kaç kez basacaksın">Tabla adedi<input type="number" id="pcPlates" min="1" step="1" /></label>
+            <label title="Bir tablada kaç parça çıkıyor">Tablada parça<input type="number" id="pcParts" min="1" step="1" /></label>
+          </div>
+        </div>
+        <div class="pccol">
+          <div id="pcResult" class="estimate"></div>
+          <div id="pcWarn" class="note"></div>
+          <div class="row wrap">
+            <button class="sm" id="pcCopy">📋 Özeti kopyala</button>
+            <button class="sm" id="pcReset">Varsayılanlara dön</button>
+          </div>
+          <div class="note">Gram ve süre en doğru, Bambu Studio'da dilimleyip kaydettiğin dosyadan gelir. Elektrik ve aşınma payları yaklaşıktır. Ayarların bu cihazda saklanır.</div>
+        </div>
+      </div>
     </div>
   </div>
 

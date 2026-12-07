@@ -38,6 +38,7 @@ güncellediğimde bir kez `Baslat.bat` çalıştırmanız yeni sürümü yükler
 - **Yüzeye yazı:** Ekle bölümünde “Modele kabart / Modele oy” seçip yüzeye tıkla
 - **Ekle:** küp, silindir, küre, koni; kabartma yazı (isteğe bağlı altlık plakayla); **Delik (H):** yüzeye tıkla, çap/derinlik gir
 - **Kütüphane:** sahneyi küçük resim ve notla kaydet, sonradan aç; baskı geçmişi kaydı. Veriler yalnızca bu tarayıcıda saklanır
+- **💰 Maliyet:** filament, renk atığı, elektrik, yazıcı aşınması, bakım ve fire payıyla üretim maliyeti; istersen emek, kâr, komisyon, kargo ve KDV ile satış fiyatı. Gram/süre sahnenin tahmininden ya da Bambu Studio'da dilimlenmiş .3mf / .gcode dosyasından okunur
 - **Baskı kaydı / kalibrasyon:** gerçek süre ve gramı gir; “Süre katsayısı” ve “Filament katsayısı” başarılı baskıların medyanına göre kendiliğinden ayarlanır
 
 ## Telefonda kullanma
