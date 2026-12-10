@@ -120,9 +120,12 @@ export async function readSliced(file) {
     const tail = file.size > 400_000 ? await file.slice(-200_000).text() : '';
     const txt = head + '\n' + tail;
     const num = (re) => { const m = txt.match(re); return m ? parseFloat(m[1].replace(',', '.')) : NaN; };
-    let grams = num(/total filament weight \[g\]\s*[:=]\s*([\d.,]+)/i);
-    if (!(grams > 0)) grams = num(/filament used \[g\]\s*[:=]\s*([\d.,]+)/i);
-    if (!(grams > 0)) { const m = num(/;\s*Filament used:\s*([\d.,]+)\s*m/i); if (m > 0) grams = m * 2.98; } // Cura: metre → g (1,75 mm PLA)
+    // Çok renkli dosyada gramlar virgülle sıralanır ("12.50,4.50"): hepsi toplanır
+    const sum = (re) => { const m = txt.match(re); return m ? (m[1].match(/\d+(\.\d+)?/g) || []).reduce((t, v) => t + +v, 0) : 0; };
+    let grams = sum(/total filament used \[g\][ \t]*[:=][ \t]*([\d., \t]+)/i)
+      || sum(/total filament weight \[g\][ \t]*[:=][ \t]*([\d., \t]+)/i)
+      || sum(/filament used \[g\][ \t]*[:=][ \t]*([\d., \t]+)/i)
+      || sum(/;[ \t]*Filament used:[ \t]*((?:[\d.]+m[, \t]*)+)/i) * 2.98; // Cura: metre → g (1,75 mm PLA)
     let sec = 0;
     const t1 = txt.match(/total estimated time:\s*([^;\n]+)/i) || txt.match(/estimated printing time \(normal mode\)\s*=\s*([^\n]+)/i);
     if (t1) sec = parseDur(t1[1]);

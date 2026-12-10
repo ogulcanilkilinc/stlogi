@@ -1634,6 +1634,12 @@ let pcSettings = { ...PRICE_DEFAULTS };
 try { Object.assign(pcSettings, JSON.parse(localStorage.getItem('stlogi.pricing')) || {}); } catch { /* yok say */ }
 const tl = (v) => v.toLocaleString('tr-TR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' ₺';
 let pcLast = null;
+let pcSig = null; // pencere son dolduğunda sahnenin tahmini: model ya da ayar değiştiyse yeniden doldurulur
+function pcSceneSig() {
+  if (!objects.length) return '';
+  const { e, ams } = sceneEstimate();
+  return `${e.grams.toFixed(2)}|${e.sec.toFixed(0)}|${ams.wasteGrams.toFixed(2)}`;
+}
 
 function pcFillForm() {
   for (const [k, id] of Object.entries(PC_FIELDS)) $(id).value = pcSettings[k];
@@ -1641,12 +1647,14 @@ function pcFillForm() {
 }
 function pcFromScene() {
   if (!objects.length) { $('pcSource').textContent = 'Sahnede model yok: gram ve süreyi elle gir ya da dilimlenmiş dosya oku.'; return; }
-  const { e, p, ams } = sceneEstimate();
+  const { e, p, ams, plates } = sceneEstimate();
+  const n = plates.filter(Boolean).length;
+  if (n > 1) $('pcPlates').value = 1; // tahmin tüm plakaların toplamı: tabla adediyle bir daha çarpılmasın
   $('pcGrams').value = e.grams.toFixed(1);
   $('pcHours').value = (e.sec / 3600).toFixed(2);
   $('pcPurge').value = ams.wasteGrams.toFixed(1);
   if (p.price != null) $('pcFilPrice').value = Math.round(p.price);
-  $('pcSource').textContent = `Kaynak: STLOgi tahmini (${p.material}, ${p.layerH} mm, %${p.infill} doluluk). Kesin değer için dilimlenmiş dosyayı oku.`;
+  $('pcSource').textContent = `Kaynak: STLOgi tahmini (${n > 1 ? `${n} plakanın toplamı, ` : ''}${p.material}, ${p.layerH} mm, %${p.infill} doluluk). Kesin değer için dilimlenmiş dosyayı oku.`;
 }
 function pcRender() {
   for (const [k, id] of Object.entries(PC_FIELDS)) pcSettings[k] = k === 'purpose' ? $(id).value : +$(id).value;
@@ -1685,7 +1693,12 @@ function pcRender() {
 $('btnPrice').onclick = () => {
   pcFillForm();
   if (!$('pcFilPrice').value) { const p = readParams(); if (p.price != null) $('pcFilPrice').value = Math.round(p.price); }
-  if (!$('pcGrams').value) pcFromScene();
+  const sig = pcSceneSig();
+  if (sig !== pcSig) {
+    pcSig = sig;
+    if (sig) { $('pcPlates').value = 1; $('pcParts').value = 1; } // yeni iş: eski adetler taşınmasın
+    pcFromScene();
+  }
   $('priceModal').hidden = false;
   pcRender();
 };
@@ -1693,6 +1706,7 @@ $('pcClose').onclick = () => ($('priceModal').hidden = true);
 $('priceModal').addEventListener('pointerdown', (e) => { if (e.target === $('priceModal')) $('priceModal').hidden = true; });
 $('priceModal').addEventListener('input', pcRender);
 $('pcFromScene').onclick = () => { pcFromScene(); pcRender(); };
+if (matchMedia('(pointer: coarse)').matches) $('pcFile').removeAttribute('accept');
 $('pcFromFile').onclick = () => $('pcFile').click();
 $('pcFile').addEventListener('change', async (e) => {
   const f = e.target.files[0];
@@ -1703,7 +1717,7 @@ $('pcFile').addEventListener('change', async (e) => {
     $('pcGrams').value = r.grams.toFixed(1);
     $('pcHours').value = r.hours.toFixed(2);
     $('pcPurge').value = 0; // dilimleyicinin gramı renk atığını zaten içerir
-    if (r.plates > 1) $('pcPlates').value = 1; // dosyadaki tüm plakaların toplamı okundu
+    $('pcPlates').value = 1; // dosyadaki değerler tüm plakaların toplamı
     const fil = r.filaments.length ? ' · ' + r.filaments.map((x) => `${x.type} ${x.grams.toFixed(1)} g`).join(', ') : '';
     $('pcSource').textContent = `Kaynak: ${f.name} — ${r.source}${fil}`;
     pcRender();
