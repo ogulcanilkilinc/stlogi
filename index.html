@@ -21,11 +21,12 @@
     <button id="btnPanelL" class="mobileOnly" title="Nesneler ve konum paneli">☰ Nesneler</button>
     <button id="btnPanelR" class="mobileOnly" title="Profil, tahmin, kesme ve diğer ayarlar">⚙ Ayarlar</button>
     <button id="btnOpen" class="primary" title="Dosya aç (Ctrl+O)">📂 Aç</button>
-    <input id="fileInput" type="file" accept=".stl,.obj,.3mf" multiple hidden />
+    <input id="fileInput" type="file" accept=".stl,.obj,.3mf,.stlogi" multiple hidden />
     <button id="btnExport" title="Seçili (yoksa tümü) STL olarak kaydet">💾 STL Kaydet</button>
     <button id="btn3mf" title="Tüm sahneyi 3MF olarak kaydet: konumlar ve AMS renkleri Bambu Studio'ya taşınır">📦 3MF Kaydet</button>
     <button id="btnLib" title="Kaydettiğin modeller, notlar ve baskı geçmişi">📚 Kütüphane</button>
     <button id="btnPrice" title="Baskının maliyetini ve satış fiyatını hesapla">💰 Maliyet</button>
+    <button id="btnSpool" title="Elindeki filament makaraları">🧵 Filament</button>
     <span class="sep"></span>
     <div class="group" id="modeGroup">
       <button data-mode="select" class="active" title="Seç (Esc)">🖱 Seç</button>
@@ -112,6 +113,11 @@
     <section id="infoSection">
       <h3>Model bilgisi</h3>
       <div id="modelInfo" class="info">Model yok. Dosyayı pencereye sürükleyip bırakın.</div>
+      <div class="row wrap">
+        <button class="sm" id="btnRepair" title="Küçük delikleri kapatır, bozuk üçgenleri siler">🔧 Onar</button>
+        <button class="sm" id="btnDecimate" title="Ağır modeli şeklini koruyarak hafifletir">Üçgen azalt</button>
+        <select id="decRatio" style="width:auto" title="Kalacak üçgen oranı"><option value="0.5">%50</option><option value="0.25">%25</option><option value="0.1">%10</option></select>
+      </div>
     </section>
   </aside>
 
@@ -233,6 +239,17 @@
       </div>
       <input type="range" id="cutSlider" min="0" max="1000" value="500" />
       <label class="inline"><input type="checkbox" id="cutFlip" checked /> Üst parçayı kesik yüzü tablaya gelecek şekilde çevir</label>
+      <div class="grid2">
+        <label>Geçme
+          <select id="cutConn">
+            <option value="none">Yok</option>
+            <option value="pin">Pim + yuva</option>
+            <option value="dowel">İki yuva + ayrı pim</option>
+          </select>
+        </label>
+        <label>Pim çapı (mm)<input type="number" id="pinD" min="2" max="12" step="0.5" value="4" /></label>
+      </div>
+      <div class="note">Yatay (Z) kesimde “Pim + yuva” iyi basılır. X / Y kesimde ayrı pim daha sağlamdır.</div>
       <div class="row">
         <button id="btnCutPreview">Düzlemi göster</button>
         <button id="btnCut" class="primary">✂ Kes</button>
@@ -306,10 +323,13 @@
         <h3 style="margin:0">Model kütüphanesi</h3>
         <input type="text" id="libSearch" placeholder="Ara…" />
         <button id="libSave" class="primary" title="Şu anki sahneyi kütüphaneye kaydet">+ Sahneyi kaydet</button>
+        <button id="libExport" title="Kütüphane, baskı kayıtları ve makaraları tek dosyaya indir">⬇ Yedek al</button>
+        <button id="libImport" title="Başka cihazdan alınan yedeği bu cihazdakine ekle">⬆ Yedek yükle</button>
+        <input type="file" id="libFile" accept=".stlogi" hidden />
         <button id="libClose">✕</button>
       </div>
       <div id="libList" class="liblist"></div>
-      <div class="note">Modeller yalnızca bu tarayıcıda (bu bilgisayarda) saklanır. Tarayıcı verisini silersen kütüphane de silinir; önemli dosyaların orijinalini sakla.</div>
+      <div class="note">Modeller yalnızca bu cihazda saklanır. Başka cihaza taşımak ya da yedeklemek için “Yedek al” ile dosyayı indir, diğer cihazda “Yedek yükle” de. Tarayıcı verisi silinirse kütüphane de gider.</div>
     </div>
   </div>
 
@@ -360,6 +380,16 @@
               <label>Kargo (₺)<input type="number" id="pcShipping" min="0" step="any" /></label>
               <label>KDV (%)<input type="number" id="pcVat" min="0" max="50" /></label>
             </div>
+            <div class="sub">Müşteri teklifi (PDF)</div>
+            <div class="grid2">
+              <label>İşletme / adın<input type="text" id="pqBusiness" maxlength="60" /></label>
+              <label>Müşteri<input type="text" id="pqCustomer" maxlength="60" /></label>
+              <label>Ürün açıklaması<input type="text" id="pqItem" maxlength="60" placeholder="boşsa model adı" /></label>
+              <label>Teslim süresi<input type="text" id="pqDelivery" maxlength="40" placeholder="ör. 3 iş günü" /></label>
+            </div>
+            <label class="block">Not<input type="text" id="pqNote" maxlength="200" /></label>
+            <div class="row"><button class="sm" id="pqPdf">📄 PDF teklif indir</button></div>
+            <div class="note">Teklifte yalnızca satış fiyatı, KDV ve kargo görünür; maliyet ve kâr yazılmaz.</div>
           </div>
           <div class="sub">Adet</div>
           <div class="grid2">
@@ -377,6 +407,26 @@
           <div class="note">Gram ve süre en doğru, Bambu Studio'da dilimleyip kaydettiğin dosyadan gelir. Elektrik ve aşınma payları yaklaşıktır. Ayarların bu cihazda saklanır.</div>
         </div>
       </div>
+    </div>
+  </div>
+
+  <div id="spoolModal" hidden>
+    <div class="libbox spoolbox">
+      <div class="libhead">
+        <h3 style="margin:0">Filament stoğu</h3>
+        <span style="flex:1"></span>
+        <button id="spClose">✕</button>
+      </div>
+      <ul id="spoolList" class="plist"></ul>
+      <div class="grid2">
+        <label>Ad<input type="text" id="spName" maxlength="40" placeholder="ör. eSun PLA+ beyaz" /></label>
+        <label>Malzeme<select id="spMat"><option>PLA</option><option>PETG</option><option>ABS</option><option>ASA</option><option>TPU</option></select></label>
+        <label>Renk<input type="color" id="spColor" value="#f2a33a" /></label>
+        <label>Fiyat (₺/kg)<input type="number" id="spPrice" min="0" step="any" /></label>
+        <label>Kalan (g)<input type="number" id="spGrams" min="0" step="1" value="1000" /></label>
+      </div>
+      <div class="row"><button class="primary sm" id="spSave">+ Makara ekle</button></div>
+      <div class="note">Sağdaki “AMS renkleri”nde her slota makara seç. Baskı kaydı eklediğinde harcanan gram o makaralardan düşülür; yetmeyecekse “Baskı kontrolü” uyarır.</div>
     </div>
   </div>
 

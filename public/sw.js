@@ -1,6 +1,6 @@
 // Çevrimdışı çalışma + telefondan "Paylaş → STLOgi" ile dosya alma.
 // Yollar göreli: uygulama kökte de alt klasörde de çalışır (ROOT = servis çalışanının kapsamı).
-const CACHE = 'stlogi-v7';
+const CACHE = 'stlogi-v8';
 const SHARE = 'stlogi-share';
 const ROOT = self.registration.scope;
 
@@ -14,6 +14,12 @@ self.addEventListener('install', (e) => {
     const urls = [...html.matchAll(/(?:src|href)="(\.?\/?[^"#:]+)"/g)].map((m) => new URL(m[1], ROOT).href);
     const extra = ['icon-192.png', 'icon-512.png', 'manifest.webmanifest'].map((p) => new URL(p, ROOT).href);
     await c.addAll([...new Set([...urls, ...extra])]);
+    // Arka plan işçisi HTML'de görünmez: ana JS'in içinden adını bulup onu da önbelleğe al
+    for (const js of urls.filter((u) => u.endsWith('.js'))) {
+      const src = await (await c.match(js)).text();
+      const worker = src.match(/worker-[\w-]+\.js/);
+      if (worker) await c.add(new URL(worker[0], js).href);
+    }
   })());
   self.skipWaiting();
 });

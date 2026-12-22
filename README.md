@@ -39,6 +39,11 @@ güncellediğimde bir kez `Baslat.bat` çalıştırmanız yeni sürümü yükler
 - **Ekle:** küp, silindir, küre, koni; kabartma yazı (isteğe bağlı altlık plakayla); **Delik (H):** yüzeye tıkla, çap/derinlik gir
 - **Kütüphane:** sahneyi küçük resim ve notla kaydet, sonradan aç; baskı geçmişi kaydı. Veriler yalnızca bu tarayıcıda saklanır
 - **💰 Maliyet:** filament, renk atığı, elektrik, yazıcı aşınması, bakım ve fire payıyla üretim maliyeti; istersen emek, kâr, komisyon, kargo ve KDV ile satış fiyatı. Gram/süre sahnenin tahmininden ya da Bambu Studio'da dilimlenmiş .3mf / .gcode dosyasından okunur
+- **Yedek / aktarım:** Kütüphane → “Yedek al” tek bir `.stlogi` dosyası indirir (modeller, baskı kayıtları, makaralar). Diğer cihazda “Yedek yükle” ile birleştirilir; hiçbir kayıt silinmez
+- **🧵 Filament stoğu:** makaraları kaydet, AMS slotlarına bağla; baskı kaydında gramlar düşülür, yetmeyecekse uyarır, maliyet makaranın fiyatıyla hesaplanır
+- **Geçmeli kesim:** kesik yüze pim + yuva ya da iki yuva + ayrı pim
+- **Onar / Üçgen azalt:** küçük delikleri kapatır; ağır modeli hafifletir. Büyük STL okuma, destek ve baskı kontrolü arka planda çalışır
+- **PDF fiyat teklifi:** 💰 Maliyet → Satış fiyatı bölümünden (maliyet ve kâr teklifte görünmez)
 - **Baskı kaydı / kalibrasyon:** gerçek süre ve gramı gir; “Süre katsayısı” ve “Filament katsayısı” başarılı baskıların medyanına göre kendiliğinden ayarlanır
 
 ## Telefonda kullanma

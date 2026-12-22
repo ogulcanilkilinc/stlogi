@@ -9,6 +9,7 @@
     "preview": "vite preview --open"
   },
   "dependencies": {
+    "meshoptimizer": "^1.3.0",
     "three": "0.170.0",
     "three-bvh-csg": "0.0.17",
     "three-mesh-bvh": "0.8.3"

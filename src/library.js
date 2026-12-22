@@ -51,6 +51,7 @@ export async function saveModel({ id, name, note = '', thumb, dims, scene }) {
   return e;
 }
 export async function loadScene(id) { return idb('readonly', (s) => s.get(id)); }
+export async function putScene(id, scene) { return idb('readwrite', (s) => s.put(scene, id)); } // yedekten geri yükleme
 export function updateModel(id, patch) {
   const lib = readJSON(LIB_KEY);
   const e = lib.find((x) => x.id === id);

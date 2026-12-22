@@ -6,15 +6,20 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { computeBoundsTree, disposeBoundsTree, acceleratedRaycast } from 'three-mesh-bvh';
 import { BED, createBed } from './bed.js';
 import { loadFile } from './loaders.js';
+import { run, meshPayload, unpackGeometry } from './compute.js';
+import { exportBackup, importBackup } from './backup.js';
+import * as stock from './spools.js';
+import { findConnectorPoints, addConnectors } from './connectors.js';
+import { quotePdf } from './quote.js';
 import {
-  worldGeometry, meshStats, paintOverhangs, computeSupports, buildSupportMesh,
+  worldGeometry, meshStats, paintOverhangs, buildSupportMesh,
   estimate, formatTime, findBestOrientation, splitComponents, MATERIALS,
 } from './analysis.js';
 import { cutGeometry, drillHole, csgApply } from './cut.js';
 import { refreshRates, getRates, toTRY } from './fx.js';
 import { build3MF } from './export3mf.js';
 import { loadSlots, saveSlots, amsBreakdown } from './ams.js';
-import { checkMesh, describeChecks } from './printcheck.js';
+import { describeChecks } from './printcheck.js';
 import { makePrimitive, makeText, orientToSurface, FONTS } from './shapes.js';
 import * as lib from './library.js';
 import { packRects } from './pack.js';
@@ -368,6 +373,7 @@ function readParams() {
 
 const COLOR_CHANGE_SEC = 40; // AMS lite renk değişimi başına yaklaşık süre
 let lastAms = null;
+let lastUsage = []; // makaralardan harcanacak gram (tahmin)
 
 /** Tek bir plakadaki nesnelerin tahmini. */
 function estimateFor(list, raw, sv) {
@@ -389,7 +395,9 @@ function estimateFor(list, raw, sv) {
   const ams = amsBreakdown(items, slots, { layerH: p.layerH, modelGrams: (e.modelMat / 1000) * density * p.gramCalib, density });
   ams.wasteGrams *= p.gramCalib;
   e.sec += ams.changes * COLOR_CHANGE_SEC * p.calib;
-  if (p.price != null) e.cost += (ams.wasteGrams / 1000) * p.price;
+  // AMS slotuna makara bağlıysa fiyat o makaralardan (slot payına göre ağırlıklı)
+  const kg = stock.blendedPrice(ams.perSlot, stock.loadSlotSpools(), stock.listSpools(), p.price);
+  if (kg != null) { p.price = kg; e.cost = ((e.grams + ams.wasteGrams) / 1000) * kg; }
   return { e, p, ams, sv, out, density };
 }
 
@@ -415,14 +423,17 @@ function sceneEstimate(raw = false) {
     sv += r.sv; out ||= r.out;
   }
   ams.used.sort();
-  return { e, p: used[0].p, ams, sv, out, density: used[0].density, plates };
+  const totalG = e.grams + ams.wasteGrams;
+  const price = used[0].p.price != null && totalG > 0 ? (e.cost / totalG) * 1000 : used[0].p.price;
+  return { e, p: { ...used[0].p, price }, ams, sv, out, density: used[0].density, plates };
 }
 
 function updateEstimate() {
   const el = $('estimate');
-  if (!objects.length) { el.innerHTML = '—'; lastAms = null; updateAmsLabels(null); return; }
+  if (!objects.length) { el.innerHTML = '—'; lastAms = null; lastUsage = []; updateAmsLabels(null); return; }
   const { e, p, ams, sv, out, density, plates } = sceneEstimate();
   lastAms = ams;
+  lastUsage = stock.splitUsage(ams.perSlot, e.grams + ams.wasteGrams, stock.loadSlotSpools(), stock.listSpools());
   const multi = ams.used.length > 1;
   const perPlate = plates.length > 1
     ? plates.map((r, k) => (r ? `<span class="k">Plaka ${k + 1}</span><span class="v">${formatTime(r.e.sec)} · ${(r.e.grams + r.ams.wasteGrams).toFixed(0)} g</span>` : '')).join('')
@@ -489,12 +500,13 @@ $('priceCur').addEventListener('change', () => { updateFxNote(); updateEstimate(
 $('price').addEventListener('change', updateFxNote);
 
 // ---------- Destek önizleme ----------
-let supTimer;
+let supTimer, supToken = 0;
 function scheduleSupports() {
   clearTimeout(supTimer);
   supTimer = setTimeout(rebuildSupports, 200);
 }
 async function rebuildSupports() {
+  const token = ++supToken; // hesap sürerken sahne değişirse eski sonuç atılır
   for (const m of supportMeshes) { scene.remove(m); m.geometry.dispose(); }
   supportMeshes = [];
   supportVolByPlate = [];
@@ -510,7 +522,10 @@ async function rebuildSupports() {
       const list = objects.filter((o) => objPlate(o) === k);
       if (!list.length) { supportVolByPlate[k] = 0; continue; }
       const paint = worldPaint(list);
-      const sup = computeSupports(list, { ...opts, paint });
+      let sup;
+      try { sup = await run('supports', { meshes: list.map(meshPayload), opts: { ...opts, paint } }); }
+      catch (err) { if (token === supToken) { console.error(err); setStatus('Destek hesaplanamadı: ' + err.message); } return; }
+      if (token !== supToken) return;
       supportVolByPlate[k] = sup.volume;
       if (window.STLOgi) window.STLOgi.lastSupports = sup; // test/hata ayıklama
       const mesh = buildSupportMesh(sup, opts.type);
@@ -780,9 +795,75 @@ function buildAmsPanel() {
       updateList(); updateSlotButtons(); requestRender();
     });
     row.querySelector('input').addEventListener('change', updateEstimate);
-    box.appendChild(row);
+    const sel = document.createElement('select');
+    sel.title = 'Bu slottaki makara (stoktan düşülür, fiyatı kullanılır)';
+    sel.add(new Option('Makara seçilmedi', ''));
+    for (const s of stock.listSpools()) sel.add(new Option(`${s.name} · ${s.grams.toFixed(0)} g`, s.id));
+    sel.value = stock.loadSlotSpools()[i] || '';
+    sel.onchange = () => {
+      const link = stock.loadSlotSpools();
+      link[i] = sel.value || null;
+      stock.saveSlotSpools(link);
+      const s = stock.listSpools().find((x) => x.id === sel.value);
+      if (s) {
+        slots[i] = s.color;
+        saveSlots(slots);
+        row.querySelector('input').value = s.color;
+        for (const o of objects) if (o.userData.slot === i) { setSlot(o, i); applyMaterial(o); }
+        updateList(); updateSlotButtons(); requestRender();
+      }
+      updateEstimate();
+    };
+    box.append(row, sel);
   });
 }
+
+// ---------- Filament stoğu ----------
+let editSpool = null;
+function spoolForm(s) {
+  editSpool = s?.id || null;
+  $('spName').value = s?.name || '';
+  $('spMat').value = s?.material || $('material').value;
+  $('spColor').value = s?.color || '#f2a33a';
+  $('spPrice').value = s?.price ?? '';
+  $('spGrams').value = s?.grams ?? 1000;
+  $('spSave').textContent = s ? 'Değişikliği kaydet' : '+ Makara ekle';
+}
+function renderSpools() {
+  const ul = $('spoolList');
+  ul.innerHTML = '';
+  const all = stock.listSpools();
+  if (!all.length) ul.innerHTML = '<li><span>Henüz makara yok.</span></li>';
+  for (const s of all) {
+    const li = document.createElement('li');
+    if (s.grams < 100) li.className = 'fail';
+    const sw = document.createElement('i');
+    sw.className = 'swatch'; sw.style.background = s.color;
+    const t = document.createElement('span');
+    t.textContent = `${s.name} · ${s.material} · ${s.grams.toFixed(0)} g${s.price ? ` · ${s.price} ₺/kg` : ''}${s.grams < 100 ? ' (azaldı)' : ''}`;
+    const ed = document.createElement('button');
+    ed.textContent = '✎'; ed.title = 'Düzenle';
+    ed.onclick = () => spoolForm(s);
+    const del = document.createElement('button');
+    del.textContent = '✕'; del.title = 'Sil';
+    del.onclick = () => {
+      if (!confirm(`“${s.name}” makarası silinsin mi?`)) return;
+      stock.deleteSpool(s.id); spoolsChanged();
+    };
+    li.append(sw, t, ed, del);
+    ul.appendChild(li);
+  }
+}
+function spoolsChanged() { renderSpools(); spoolForm(null); buildAmsPanel(); updateEstimate(); }
+$('btnSpool').onclick = () => { renderSpools(); spoolForm(null); $('spoolModal').hidden = false; };
+$('spClose').onclick = () => ($('spoolModal').hidden = true);
+$('spoolModal').addEventListener('pointerdown', (e) => { if (e.target === $('spoolModal')) $('spoolModal').hidden = true; });
+$('spSave').onclick = () => {
+  const name = $('spName').value.trim(), grams = +$('spGrams').value;
+  if (!name || !(grams >= 0)) { toast('Makara adı ve kalan gramı girin.', true); return; }
+  stock.saveSpool({ id: editSpool, name, material: $('spMat').value, color: $('spColor').value, price: +$('spPrice').value || null, grams });
+  spoolsChanged();
+};
 function updateAmsLabels(ams) {
   slots.forEach((_, i) => {
     const el = $('slotG' + i);
@@ -975,6 +1056,17 @@ $('btnCut').onclick = async () => {
     return;
   }
   if (!lo || !hi) { toast('Kesme sonucu boş çıktı. Model kapalı olmayabilir.', true); setStatus('Hazır.'); return; }
+  const conn = $('cutConn').value;
+  let dowels = [], connNote = '';
+  if (conn !== 'none') {
+    const d = Math.min(12, Math.max(2, +$('pinD').value || 4)), depth = Math.max(3, d);
+    const pts = findConnectorPoints(worldGeometry(o), ax, pos, { radius: d / 2 + 1.2, depth: depth + 0.8, count: 2 });
+    if (!pts.length) connNote = ' Kesik yüzde pim için yeterli kalınlık yok; pim eklenmedi (çapı küçültmeyi dene).';
+    else {
+      ({ lo, hi, dowels } = addConnectors(lo, hi, ax, pts, { type: conn, diameter: d, depth }));
+      connNote = ` ${pts.length} ${conn === 'pin' ? 'pim ve yuva' : 'yuva ve ayrı pim'} eklendi.`;
+    }
+  }
   lo.userData.csg = true; hi.userData.csg = true;
   pushHistory();
   removeObject(o);
@@ -986,12 +1078,67 @@ $('btnCut').onclick = async () => {
   const ba = worldBox(a), bb = worldBox(b);
   const sepAx = ax === 'z' ? 'x' : ax;
   b.position[sepAx] += ba.max[sepAx] + 8 - bb.min[sepAx];
+  dowels.forEach((g, i) => placeOnFreeSpot(addObject(g, `Pim ${i + 1}`, o.userData.slot)));
   cutPlaneMesh.visible = false;
   selected = new Set([a, b]);
   attachGizmo();
   onModelChanged();
-  setStatus('Kesildi: iki parça oluştu. Kesik yüzler kapatıldı.');
+  setStatus('Kesildi: iki parça oluştu. Kesik yüzler kapatıldı.' + connNote);
+  if (connNote.includes('eklenmedi')) toast(connNote.trim(), true);
 };
+
+// ---------- Onarma / üçgen azaltma ----------
+function swapGeometry(o, geom) {
+  const { name, slot, paint } = o.userData;
+  removeObject(o);
+  const m = createMesh(geom, name, slot);
+  m.userData.paint = paint;
+  m.position.copy(o.position); m.quaternion.copy(o.quaternion); m.scale.copy(o.scale);
+  scene.add(m); objects.push(m);
+  refreshPaintViz(m);
+  return m;
+}
+async function meshTool(kind) {
+  const list = selected.size ? [...selected] : [...objects];
+  if (!list.length) { toast('Önce bir model aç.'); return; }
+  $('btnRepair').disabled = $('btnDecimate').disabled = true;
+  setStatus(kind === 'repair' ? 'Model onarılıyor…' : 'Üçgen sayısı azaltılıyor…');
+  const msgs = [], next = [];
+  let pushed = false;
+  try {
+    for (const o of list) {
+      const before = o.geometry.attributes.position.count / 3;
+      const positions = o.geometry.attributes.position.array;
+      const r = await run(kind, kind === 'repair' ? { positions } : { positions, ratio: +$('decRatio').value });
+      if (!objects.includes(o)) continue; // bu arada silinmiş / değişmiş
+      const after = r.positions.length / 9;
+      if (kind === 'repair' ? !r.filled && !r.removed : after >= before) {
+        msgs.push(`${o.userData.name}: ${kind === 'repair' ? 'onarılacak delik bulunmadı' : 'daha fazla azaltılamadı'}`);
+        next.push(o);
+        continue;
+      }
+      if (!pushed) { pushHistory(); pushed = true; }
+      const g = unpackGeometry(r);
+      g.computeBoundingBox();
+      if (kind !== 'repair' && o.geometry.userData.csg) g.userData.csg = true;
+      next.push(swapGeometry(o, g));
+      msgs.push(kind === 'repair'
+        ? `${o.userData.name}: ${r.holes} delik kapatıldı${r.removed ? `, ${r.removed} bozuk üçgen silindi` : ''}`
+        : `${o.userData.name}: ${before.toLocaleString('tr-TR')} → ${after.toLocaleString('tr-TR')} üçgen`);
+    }
+    selected = new Set(next);
+    attachGizmo();
+    onModelChanged({ drop: false });
+    setStatus(msgs.join(' · '));
+    toast(msgs.join(' · '));
+  } catch (err) {
+    console.error(err);
+    toast('İşlem başarısız: ' + err.message, true);
+  }
+  $('btnRepair').disabled = $('btnDecimate').disabled = false;
+}
+$('btnRepair').onclick = () => meshTool('repair');
+$('btnDecimate').onclick = () => meshTool('decimate');
 
 // ---------- Katman önizleme ----------
 function maxHeight() {
@@ -1046,18 +1193,26 @@ async function openFiles(files) {
     setStatus(`Yükleniyor: ${f.name}…`);
     await nextFrame();
     try {
+      if (/\.stlogi$/i.test(f.name)) { await restoreBackup(f); continue; }
       const t0 = performance.now();
-      const geom = await loadFile(f);
+      let geom, center = null;
+      if (/\.stl$/i.test(f.name)) { // büyük STL'ler arayüzü dondurmasın: arka planda okunur
+        const r = await run('stl', { buffer: await f.arrayBuffer() });
+        geom = unpackGeometry(r); center = r.center;
+      } else geom = await loadFile(f);
       const name = f.name.replace(/\.[^.]+$/, '');
       pushHistory();
       const o = addObject(geom, name);
+      if (center) o.position.add(new THREE.Vector3().fromArray(center));
       placeOnFreeSpot(o);
       added.push(o);
       const s = worldBox(o).getSize(new THREE.Vector3());
       const mx = Math.max(s.x, s.y, s.z);
       if (mx < 5) toast(`${name}: çok küçük (${mx.toFixed(2)} mm). İnç veya metre olabilir — Boyut alanından ölçekleyin.`, true);
       else if (mx > 256) toast(`${name}: A1 tablasından büyük (${mx.toFixed(0)} mm). Ölçekleyin veya kesip parçalara bölün.`, true);
-      setStatus(`${f.name} yüklendi (${(geom.attributes.position.count / 3).toLocaleString('tr-TR')} üçgen, ${Math.round(performance.now() - t0)} ms).`);
+      const tris = geom.attributes.position.count / 3;
+      setStatus(`${f.name} yüklendi (${tris.toLocaleString('tr-TR')} üçgen, ${Math.round(performance.now() - t0)} ms).`
+        + (tris > 500_000 ? ' Model ağır: soldaki “Üçgen azalt” ile hafifletebilirsin.' : ''));
     } catch (err) {
       console.error(err);
       toast(`${f.name} açılamadı: ${err.message}`, true);
@@ -1080,7 +1235,7 @@ window.addEventListener('dragleave', (e) => { if (!e.relatedTarget) viewportEl.c
 window.addEventListener('drop', (e) => {
   e.preventDefault();
   viewportEl.classList.remove('dragover');
-  const files = [...e.dataTransfer.files].filter((f) => /\.(stl|obj|3mf)$/i.test(f.name));
+  const files = [...e.dataTransfer.files].filter((f) => /\.(stl|obj|3mf|stlogi)$/i.test(f.name));
   if (files.length) openFiles(files); else toast('Sadece STL, OBJ ve 3MF dosyaları açılabilir.', true);
 });
 
@@ -1365,23 +1520,27 @@ $('btnText').onclick = async () => {
 };
 
 // ---------- Baskı kontrolü ----------
-let checkTimer, checkResults = [], checking = false;
+let checkTimer, checkResults = [], checking = false, checkToken = 0;
+const CHECK_LIMIT = 2_000_000;
 function scheduleChecks() {
   checking = true;
   clearTimeout(checkTimer);
   checkTimer = setTimeout(runChecks, 500);
   renderChecks();
 }
-function runChecks() {
-  checkResults = [];
-  for (const o of objects) {
+async function runChecks() {
+  const token = ++checkToken;
+  const results = [];
+  for (const o of [...objects]) {
     const tris = (statsCache.get(o) || meshStats(o)).tris;
-    if (tris > 600000) {
-      checkResults.push({ level: 'warn', text: `${o.userData.name}: çok büyük model (${tris.toLocaleString('tr-TR')} üçgen); kontrol atlandı.` });
+    if (tris > CHECK_LIMIT) {
+      results.push({ level: 'warn', text: `${o.userData.name}: çok büyük model (${tris.toLocaleString('tr-TR')} üçgen); kontrol atlandı. “Üçgen azalt” ile hafifletebilirsin.` });
       continue;
     }
-    try { checkResults.push(...describeChecks(o.userData.name, checkMesh(o))); } catch (err) { console.error(err); }
+    try { results.push(...describeChecks(o.userData.name, await run('check', { mesh: meshPayload(o) }))); } catch (err) { console.error(err); }
+    if (token !== checkToken) return;
   }
+  checkResults = results;
   checking = false;
   renderChecks();
 }
@@ -1397,6 +1556,9 @@ function renderChecks() {
       list.push({ level: 'warn', text: `Renk değişimi atığı (≈ ${lastAms.wasteGrams.toFixed(0)} g), modelin yarısından fazla. Aynı katmanda aynı rengi tutmak ya da renk sayısını azaltmak tasarrufu artırır.` });
     }
   }
+  for (const s of stock.shortages(lastUsage, stock.listSpools())) {
+    list.push({ level: 'bad', text: `Filament yetmeyebilir: “${s.spool.name}” makarasında ${s.have.toFixed(0)} g var, tahmini ihtiyaç ${s.need.toFixed(0)} g.` });
+  }
   el.innerHTML = '';
   if (!list.length) list.push({ level: 'ok', text: 'Belirgin bir sorun bulunamadı. (Tablaya oturma, ince duvar, kapalı model, devrilme kontrol edildi.)' });
   for (const c of list) {
@@ -1410,7 +1572,7 @@ function renderChecks() {
 // ---------- Kütüphane ----------
 let currentLib = null; // kütüphaneden açılan kaydın bilgisi
 const esc = (s) => String(s).replace(/[<>&"']/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&#39;' }[c]));
-function captureThumb() {
+function captureThumb(w = 240, h = 150) {
   const keepPos = camera.position.clone(), keepTgt = controls.target.clone();
   camera.position.copy(controls.target).add(VIEW_DIRS.iso);
   setView('fit');
@@ -1421,11 +1583,11 @@ function captureThumb() {
   renderer.render(scene, camera);
   const src = renderer.domElement;
   const c = document.createElement('canvas');
-  c.width = 240; c.height = 150;
+  c.width = w; c.height = h;
   const g = c.getContext('2d');
-  g.fillStyle = '#1b1e23'; g.fillRect(0, 0, 240, 150);
-  const sc = Math.min(240 / src.width, 150 / src.height);
-  g.drawImage(src, (240 - src.width * sc) / 2, (150 - src.height * sc) / 2, src.width * sc, src.height * sc);
+  g.fillStyle = '#1b1e23'; g.fillRect(0, 0, w, h);
+  const sc = Math.min(w / src.width, h / src.height);
+  g.drawImage(src, (w - src.width * sc) / 2, (h - src.height * sc) / 2, src.width * sc, src.height * sc);
   const url = c.toDataURL('image/jpeg', 0.75);
   helper.visible = hv;
   camera.position.copy(keepPos);
@@ -1525,6 +1687,26 @@ $('libClose').onclick = () => { $('libModal').hidden = true; };
 $('libModal').addEventListener('pointerdown', (e) => { if (e.target === $('libModal')) $('libModal').hidden = true; });
 $('libSave').onclick = saveToLibrary;
 $('libSearch').addEventListener('input', renderLib);
+$('libExport').onclick = async () => {
+  try {
+    download(await exportBackup(), `stlogi-yedek-${new Date().toISOString().slice(0, 10)}.stlogi`);
+    toast('Yedek indirildi. Bu dosyayı diğer cihaza gönderip “Yedek yükle” de.');
+  } catch (err) { console.error(err); toast('Yedek alınamadı: ' + err.message, true); }
+};
+if (matchMedia('(pointer: coarse)').matches) $('libFile').removeAttribute('accept');
+$('libImport').onclick = () => $('libFile').click();
+$('libFile').addEventListener('change', (e) => {
+  const f = e.target.files[0];
+  e.target.value = '';
+  if (f) restoreBackup(f).catch((err) => { console.error(err); toast(err.message, true); });
+});
+async function restoreBackup(file) {
+  const r = await importBackup(await file.arrayBuffer());
+  renderPrints(); applyCalibration(); buildAmsPanel();
+  renderLib();
+  $('libModal').hidden = false;
+  toast(`Yedek yüklendi: ${r.models} yeni model, ${r.prints} baskı kaydı, ${r.spools} makara.`);
+}
 
 // ---------- Baskı kaydı / kalibrasyon ----------
 function renderPrints() {
@@ -1543,7 +1725,7 @@ function renderPrints() {
     const x = document.createElement('button');
     x.textContent = '✕';
     x.title = 'Kaydı sil';
-    x.onclick = () => { lib.deletePrint(p.id); applyCalibration(); renderPrints(); renderLib(); };
+    x.onclick = () => { stock.applyUsage(p.used, 1); lib.deletePrint(p.id); if (p.used?.length) buildAmsPanel(); applyCalibration(); renderPrints(); renderLib(); };
     li.append(sp, x);
     ul.appendChild(li);
   }
@@ -1564,7 +1746,10 @@ $('btnPrint').onclick = () => {
   if (!(pl >= 0 && raw.plates[pl])) { if (raw.plates.length > 1) { toast('Geçerli bir plaka numarası girin.', true); return; } pl = 0; }
   const rp = raw.plates[pl];
   const plObjs = objects.filter((o) => objPlate(o) === pl);
+  // Harcanan filamenti (başarısız baskı da harcar) slot payına göre makaralardan düş
+  const used = stock.applyUsage(stock.splitUsage(rp.ams.perSlot, realG, stock.loadSlotSpools(), stock.listSpools()), -1);
   lib.addPrint({
+    used,
     name: plObjs.length === 1 ? plObjs[0].userData.name : `${plObjs[0].userData.name} +${plObjs.length - 1}`,
     libId: currentLib?.id || null,
     material: raw.p.material, layerH: raw.p.layerH,
@@ -1573,9 +1758,10 @@ $('btnPrint').onclick = () => {
     ok: $('prOk').checked, note: $('prNote').value.trim(),
   });
   $('prRealMin').value = ''; $('prRealG').value = ''; $('prNote').value = '';
+  if (used.length) buildAmsPanel();
   applyCalibration();
   renderPrints();
-  toast('Baskı kaydı eklendi; tahmin katsayıları güncellendi.');
+  toast(used.length ? 'Baskı kaydı eklendi; filament stoktan düşüldü.' : 'Baskı kaydı eklendi; tahmin katsayıları güncellendi.');
 };
 
 // ---------- Klavye ----------
@@ -1638,7 +1824,7 @@ let pcSig = null; // pencere son dolduğunda sahnenin tahmini: model ya da ayar 
 function pcSceneSig() {
   if (!objects.length) return '';
   const { e, ams } = sceneEstimate();
-  return `${e.grams.toFixed(2)}|${e.sec.toFixed(0)}|${ams.wasteGrams.toFixed(2)}`;
+  return `${e.grams.toFixed(2)}|${e.sec.toFixed(0)}|${ams.wasteGrams.toFixed(2)}|${e.cost.toFixed(2)}`;
 }
 
 function pcFillForm() {
@@ -1725,6 +1911,25 @@ $('pcFile').addEventListener('change', async (e) => {
     toast(err.message, true);
   }
 });
+const QUOTE_FIELDS = { business: 'pqBusiness', delivery: 'pqDelivery', note: 'pqNote' }; // cihazda hatırlanır
+try {
+  const s = JSON.parse(localStorage.getItem('stlogi.quote')) || {};
+  for (const [k, id] of Object.entries(QUOTE_FIELDS)) $(id).value = s[k] || '';
+} catch { /* yok say */ }
+$('pqPdf').onclick = async () => {
+  if (!pcLast || !(pcLast.q.total > 0) || !(pcLast.inp.grams > 0)) { toast('Önce gram ve süreyi girip fiyatı hesaplat.', true); return; }
+  const { q } = pcLast;
+  const saved = Object.fromEntries(Object.entries(QUOTE_FIELDS).map(([k, id]) => [k, $(id).value.trim()]));
+  try { localStorage.setItem('stlogi.quote', JSON.stringify(saved)); } catch { /* yok say */ }
+  try {
+    const blob = await quotePdf({
+      ...saved, customer: $('pqCustomer').value.trim(), item: $('pqItem').value.trim() || objects[0]?.userData.name,
+      qty: q.pieces, total: q.total, vatAmt: q.vatAmt, shipping: q.shipping, thumb: objects.length ? captureThumb(480, 300) : null,
+    });
+    download(blob, `teklif-${new Date().toISOString().slice(0, 10)}.pdf`);
+    toast('Teklif PDF olarak indirildi.');
+  } catch (err) { console.error(err); toast('PDF oluşturulamadı: ' + err.message, true); }
+};
 $('pcReset').onclick = () => { pcSettings = { ...PRICE_DEFAULTS, purpose: pcSettings.purpose }; pcFillForm(); pcRender(); };
 $('pcCopy').onclick = async () => {
   if (!pcLast) return;
