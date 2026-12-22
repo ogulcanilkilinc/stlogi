@@ -5,7 +5,7 @@ import { STLExporter } from 'three/examples/jsm/exporters/STLExporter.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { computeBoundsTree, disposeBoundsTree, acceleratedRaycast } from 'three-mesh-bvh';
 import { BED, createBed } from './bed.js';
-import { loadFile } from './loaders.js';
+import { loadFile, load3MFParts } from './loaders.js';
 import { run, meshPayload, unpackGeometry } from './compute.js';
 import { exportBackup, importBackup } from './backup.js';
 import * as stock from './spools.js';
@@ -32,6 +32,8 @@ THREE.BufferGeometry.prototype.disposeBoundsTree = disposeBoundsTree;
 THREE.Mesh.prototype.raycast = acceleratedRaycast;
 
 const $ = (id) => document.getElementById(id);
+// Dosya adı, 3MF nesne adı ve yedekten gelen metinler innerHTML'e girmeden kaçışlanır
+const esc = (s) => String(s).replace(/[<>&"']/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&#39;' }[c]));
 const viewportEl = $('viewport');
 // AMS lite: 4 filament slotu. Her nesne bir slota atanır; rengi slotun rengidir.
 let slots = loadSlots();
@@ -155,6 +157,7 @@ function removeObject(o) {
   if (tc.object === o) tc.detach();
   if (o.userData.viz) { scene.remove(o.userData.viz); o.userData.viz.geometry.dispose(); o.userData.viz = null; }
   scene.remove(o);
+  o.geometry.dispose(); o.material.dispose(); o.userData.cap.material.dispose();
   objects.splice(objects.indexOf(o), 1);
   selected.delete(o);
 }
@@ -244,11 +247,13 @@ const snapshot = () => objects.map((o) => ({
   p: o.position.clone(), q: o.quaternion.clone(), s: o.scale.clone(),
 }));
 function pushHistory() {
+  clearMeasures(); // model değişecek: eski ölçüm çizgileri artık tutmaz
   undoStack.push(snapshot());
   if (undoStack.length > 40) undoStack.shift();
   redoStack.length = 0;
 }
 function restore(snap) {
+  clearMeasures();
   tc.detach();
   [...objects].forEach(removeObject);
   for (const s of snap) {
@@ -293,6 +298,50 @@ function onModelChanged({ drop = true } = {}) {
   scheduleChecks();
   updateSlotButtons();
   requestRender();
+  scheduleAutosave();
+}
+
+// ---------- Otomatik kayıt: sahne yenilemede / kapanmada kaybolmasın ----------
+// Görüntüleyici modunda kaydedilmez: sadece bakmak, üzerinde çalışılan sahnenin üstüne yazmasın.
+const AUTOSAVE_ID = '__autosave';
+let saveTimer = null;
+function scheduleAutosave() {
+  if (document.body.classList.contains('viewer')) return;
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(autosave, 1500);
+}
+function autosave() {
+  clearTimeout(saveTimer);
+  saveTimer = null;
+  lib.putScene(AUTOSAVE_ID, objects.map((o) => ({
+    name: o.userData.name, slot: o.userData.slot, paint: o.userData.paint, csg: !!o.geometry.userData.csg,
+    p: o.position.toArray(), q: o.quaternion.toArray(), s: o.scale.toArray(),
+    positions: o.geometry.attributes.position.array,
+  }))).catch((err) => console.warn('Otomatik kayıt yapılamadı', err));
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && saveTimer) autosave(); });
+
+/** asHistory: uygulama bir dosyayla açıldıysa eski sahne araya girmez, "Geri al" ile gelir. */
+async function restoreAutosave(asHistory) {
+  let saved;
+  try { saved = await lib.loadScene(AUTOSAVE_ID); } catch (err) { console.warn(err); return; }
+  if (!saved?.length || document.body.classList.contains('viewer')) return;
+  const snap = saved.map((it) => {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(it.positions, 3));
+    g.computeVertexNormals();
+    g.computeBoundingBox();
+    if (it.csg) g.userData.csg = true;
+    return {
+      geom: g, name: it.name, slot: it.slot, paint: it.paint,
+      p: new THREE.Vector3().fromArray(it.p), q: new THREE.Quaternion().fromArray(it.q), s: new THREE.Vector3().fromArray(it.s),
+    };
+  });
+  if (asHistory || objects.length) { undoStack.unshift(snap); return; }
+  restore(snap);
+  $('dropHint').style.display = 'none';
+  setView('iso');
+  setStatus('Son çalıştığın sahne geri yüklendi.');
 }
 
 function updateList() {
@@ -303,7 +352,7 @@ function updateList() {
     const b = worldBox(o);
     const s = b.getSize(new THREE.Vector3());
     li.className = (selected.has(o) ? 'sel ' : '') + (o.userData.out ? 'out' : '');
-    li.innerHTML = `<span class="sw" style="background:${o.userData.color}"></span><span class="nm" title="${o.userData.name}">${o.userData.name}</span><small>${s.x.toFixed(0)}×${s.y.toFixed(0)}×${s.z.toFixed(0)}</small>`;
+    li.innerHTML = `<span class="sw" style="background:${o.userData.color}"></span><span class="nm" title="${esc(o.userData.name)}">${esc(o.userData.name)}</span><small>${s.x.toFixed(0)}×${s.y.toFixed(0)}×${s.z.toFixed(0)}</small>`;
     li.onclick = (e) => select(o, e.ctrlKey || e.shiftKey);
     ul.appendChild(li);
   }
@@ -338,7 +387,7 @@ function updateInfo() {
     out ||= o.userData.out;
   }
   const sz = box.getSize(new THREE.Vector3());
-  const title = list.length === 1 ? list[0].userData.name : `${list.length} nesne`;
+  const title = list.length === 1 ? esc(list[0].userData.name) : `${list.length} nesne`;
   $('viewerInfo').innerHTML = `<b>${title}</b><br>${sz.x.toFixed(1)} × ${sz.y.toFixed(1)} × ${sz.z.toFixed(1)} mm · ${(vol / 1000).toFixed(2)} cm³ · ${tris.toLocaleString('tr-TR')} üçgen`;
   el.innerHTML = `<b>${title}</b><br>
     Boyut: <b>${sz.x.toFixed(1)} × ${sz.y.toFixed(1)} × ${sz.z.toFixed(1)}</b> mm<br>
@@ -768,7 +817,7 @@ function updateSlotButtons() {
         if (!selected.size) return;
         pushHistory();
         for (const o of selected) { setSlot(o, i); applyMaterial(o); }
-        updateList(); updateSlotButtons(); updateEstimate(); requestRender();
+        updateList(); updateSlotButtons(); updateEstimate(); requestRender(); scheduleAutosave();
       };
       box.appendChild(b);
     }
@@ -1187,6 +1236,23 @@ function setView(v) {
 document.querySelectorAll('[data-view]').forEach((b) => (b.onclick = () => setView(b.dataset.view)));
 
 // ---------- Dosya açma / kaydetme ----------
+/** 3MF nesnelerini adı ve AMS slotuyla ekler. Dosyadaki yerleşim tablaya sığıyorsa korunur. */
+function addParts(parts, fileName) {
+  const base = fileName.replace(/\.[^.]+$/, '');
+  const empty = !objects.length;
+  pushHistory();
+  const added = parts.map((p, i) => addObject(p.geom, p.name || `${base} #${i + 1}`, p.slot));
+  added.forEach(dropToBed);
+  if (!empty || added.some((o) => isOutOfBed(worldBox(o)))) {
+    added.forEach((o) => removeFromList(o));
+    added.forEach((o) => { objects.push(o); placeOnFreeSpot(o); });
+  }
+  setStatus(`${fileName} yüklendi: ${parts.length} nesne.`);
+  return added;
+}
+/** Yalnızca listeden çıkarır (yer ararken henüz yerleşmemiş parçalar engel sayılmasın). */
+const removeFromList = (o) => objects.splice(objects.indexOf(o), 1);
+
 async function openFiles(files) {
   const added = [];
   for (const f of files) {
@@ -1195,6 +1261,10 @@ async function openFiles(files) {
     try {
       if (/\.stlogi$/i.test(f.name)) { await restoreBackup(f); continue; }
       const t0 = performance.now();
+      if (/\.3mf$/i.test(f.name)) { // birden çok nesne varsa ayrı ayrı açılır
+        const parts = await load3MFParts(f);
+        if (parts.length > 1) { added.push(...addParts(parts, f.name)); continue; }
+      }
       let geom, center = null;
       if (/\.stl$/i.test(f.name)) { // büyük STL'ler arayüzü dondurmasın: arka planda okunur
         const r = await run('stl', { buffer: await f.arrayBuffer() });
@@ -1397,6 +1467,7 @@ window.addEventListener('pointerup', () => {
   paintState.active = false;
   controls.enabled = true;
   scheduleSupports();
+  scheduleAutosave();
 });
 $('btnPaintOn').onclick = () => setMode(mode === 'paint' ? 'select' : 'paint');
 $('btnPaintClear').onclick = () => {
@@ -1405,6 +1476,7 @@ $('btnPaintClear').onclick = () => {
   pushHistory();
   for (const o of list) { o.userData.paint = { enf: [], blk: [] }; refreshPaintViz(o); }
   scheduleSupports();
+  scheduleAutosave();
 };
 
 // ---------- Delik ----------
@@ -1571,7 +1643,6 @@ function renderChecks() {
 
 // ---------- Kütüphane ----------
 let currentLib = null; // kütüphaneden açılan kaydın bilgisi
-const esc = (s) => String(s).replace(/[<>&"']/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&#39;' }[c]));
 function captureThumb(w = 240, h = 150) {
   const keepPos = camera.position.clone(), keepTgt = controls.target.clone();
   camera.position.copy(controls.target).add(VIEW_DIRS.iso);
@@ -1605,6 +1676,7 @@ async function saveToLibrary() {
     name: o.userData.name, slot: o.userData.slot,
     p: o.position.toArray(), q: o.quaternion.toArray(), s: o.scale.toArray(),
     csg: !!o.geometry.userData.csg,
+    paint: o.userData.paint,
     positions: new Float32Array(o.geometry.attributes.position.array),
   }));
   const size = sceneBox().getSize(new THREE.Vector3());
@@ -1636,7 +1708,9 @@ async function openFromLibrary(id) {
     if (it.csg) g.userData.csg = true;
     const m = createMesh(g, it.name, it.slot);
     m.position.fromArray(it.p); m.quaternion.fromArray(it.q); m.scale.fromArray(it.s);
+    if (it.paint) m.userData.paint = { enf: it.paint.enf.slice(), blk: it.paint.blk.slice() };
     scene.add(m); objects.push(m);
+    refreshPaintViz(m);
   }
   currentLib = lib.listModels().find((x) => x.id === id) || null;
   selected = new Set();
@@ -1663,10 +1737,10 @@ function renderLib() {
     const card = document.createElement('div');
     card.className = 'libcard';
     card.innerHTML = `
-      <img alt="" src="${e.thumb || ''}" />
+      <img alt="" src="${/^data:image\/(jpeg|png);base64,[A-Za-z0-9+\/=]+$/.test(e.thumb) ? e.thumb : ''}" />
       <div class="nm" title="${esc(e.name)}">${esc(e.name)}</div>
-      <div class="meta">${e.count} nesne · ${e.dims ? e.dims.map((v) => v.toFixed(0)).join('×') + ' mm' : ''} · ${new Date(e.updated).toLocaleDateString('tr-TR')}<br>
-        ${mine.length ? `${mine.length} baskı kaydı (${ok} başarılı)${mine[0] ? ` · son: ${Math.round(mine[0].realSec / 60)} dk, ${mine[0].realGrams} g` : ''}` : 'Baskı kaydı yok'}</div>
+      <div class="meta">${Number(e.count) || 0} nesne · ${e.dims ? e.dims.map((v) => v.toFixed(0)).join('×') + ' mm' : ''} · ${new Date(e.updated).toLocaleDateString('tr-TR')}<br>
+        ${mine.length ? `${mine.length} baskı kaydı (${ok} başarılı)${mine[0] ? ` · son: ${Math.round(mine[0].realSec / 60)} dk, ${Number(mine[0].realGrams) || 0} g` : ''}` : 'Baskı kaydı yok'}</div>
       <textarea placeholder="Not (ör. PLA'da iyi çıktı, %110 büyüt)"></textarea>
       <div class="row"><button class="primary sm">Aç</button><button class="sm del">Sil</button></div>`;
     const ta = card.querySelector('textarea');
@@ -1725,7 +1799,7 @@ function renderPrints() {
     const x = document.createElement('button');
     x.textContent = '✕';
     x.title = 'Kaydı sil';
-    x.onclick = () => { stock.applyUsage(p.used, 1); lib.deletePrint(p.id); if (p.used?.length) buildAmsPanel(); applyCalibration(); renderPrints(); renderLib(); };
+    x.onclick = () => { if (!confirm('Bu baskı kaydı silinsin mi? Stoktan düşülen gram geri eklenir.')) return; stock.applyUsage(p.used, 1); lib.deletePrint(p.id); if (p.used?.length) buildAmsPanel(); applyCalibration(); renderPrints(); renderLib(); };
     li.append(sp, x);
     ul.appendChild(li);
   }
@@ -1766,6 +1840,9 @@ $('btnPrint').onclick = () => {
 
 // ---------- Klavye ----------
 window.addEventListener('keydown', (e) => {
+  // Açık pencere varken kısayollar arkadaki sahneye işlemez; Esc pencereyi kapatır
+  const modal = ['libModal', 'priceModal', 'spoolModal'].find((id) => !$(id).hidden);
+  if (modal) { if (e.key === 'Escape') $(modal).hidden = true; return; }
   if (['INPUT', 'SELECT', 'TEXTAREA'].includes(document.activeElement.tagName)) return;
   const k = e.key.toLowerCase();
   if (e.ctrlKey && k === 'z') { e.preventDefault(); undo(); return; }
@@ -1798,9 +1875,11 @@ loop();
 window.STLOgi = { objects, scene, statsCache }; // hata ayıklama için
 
 // ---------- Masaüstü uygulaması: çift tıklamayla dosya açma ----------
+let launchedWithFile = new URLSearchParams(location.search).has('shared');
 if ('launchQueue' in window) {
   window.launchQueue.setConsumer(async (params) => {
     if (!params.files?.length) return;
+    launchedWithFile = true;
     const files = await Promise.all(params.files.map((h) => h.getFile()));
     openFiles(files);
   });
@@ -2021,6 +2100,8 @@ async function openSharedFiles() {
   }
 }
 openSharedFiles();
+// Dosyayla açılışta launchQueue haberi biraz sonra gelir; onu bekleyip eski sahneyi ona göre yükle
+setTimeout(() => restoreAutosave(launchedWithFile), 300);
 let installPrompt = null;
 window.addEventListener('beforeinstallprompt', (e) => {
   e.preventDefault();

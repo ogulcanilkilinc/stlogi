@@ -1,6 +1,6 @@
 # STLOgi — Baskı öncesi STL görüntüleyici (Bambu Lab A1)
 
-Bilgisayarda yerel çalışan hafif bir web uygulaması. Bambu Studio'ya geçmeden önce modeli
+Hafif bir web uygulaması: https://ogulcanilkilinc.github.io/stlogi/ adresinden ya da bilgisayarda yerel çalışır. Bambu Studio'ya geçmeden önce modeli
 görmek, ölçmek, yönlendirmek, kesmek ve kabaca süre/filament tahmini almak için.
 
 ## Başlatma
@@ -22,6 +22,8 @@ güncellediğimde bir kez `Baslat.bat` çalıştırmanız yeni sürümü yükler
 ## Neler var
 - STL / OBJ / 3MF açma (sürükle-bırak veya “Aç”), birden çok nesne
 - A1 tablası (256×256×256 mm), tabla dışına taşma uyarısı
+- Çok nesneli 3MF ayrı nesneler olarak (AMS slotlarıyla) açılır
+- **Otomatik kayıt:** düzenleme modunda son sahne cihazda saklanır, yeniden açınca geri gelir
 - Taşı (W), Döndür (E), Ölçekle (R), sayısal konum/açı/boyut, aynalama
 - Yüzeye yatır (F): tıklanan yüz tablaya oturur · Otomatik yönlendir: en az destek isteyen yön
 - Ölç (M): iki nokta arası mesafe ve ΔX/ΔY/ΔZ · Esc: ölçümleri temizle
@@ -72,4 +74,4 @@ dayanan kaba bir tahmindir; gerçek değer Bambu Studio'da renk çiftine göre d
 - Kütüphane tarayıcı verisini silerseniz gider; önemli dosyaların orijinallerini saklayın.
 
 ## Geliştirme
-`npm install`, ardından `npm run dev`.
+`npm install`, ardından `npm run dev`. Testler: `npm test`.

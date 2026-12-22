@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "vite --open",
     "build": "vite build",
-    "preview": "vite preview --open"
+    "preview": "vite preview --open",
+    "test": "node --test"
   },
   "dependencies": {
     "meshoptimizer": "^1.3.0",

@@ -6,7 +6,7 @@ export const DEFAULT_SLOTS = ['#f2a33a', '#3d9be9', '#e8e8e8', '#555a63'];
 export function loadSlots() {
   try {
     const s = JSON.parse(localStorage.getItem('stlogi.ams'));
-    if (Array.isArray(s) && s.length === 4) return s;
+    if (Array.isArray(s) && s.length === 4 && s.every((c) => /^#[0-9a-f]{6}$/i.test(c))) return s;
   } catch { /* yok say */ }
   return DEFAULT_SLOTS.slice();
 }

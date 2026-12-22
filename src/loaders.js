@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { unzipSync, strFromU8 } from 'three/examples/jsm/libs/fflate.module.js';
 import { STLLoader } from 'three/examples/jsm/loaders/STLLoader.js';
 import { OBJLoader } from 'three/examples/jsm/loaders/OBJLoader.js';
 import { ThreeMFLoader } from 'three/examples/jsm/loaders/3MFLoader.js';
@@ -17,7 +18,7 @@ export function normalizeGeometry(geom) {
 
 /** Bir Object3D ağacındaki tüm meshleri dünya dönüşümüyle birlikte tek geometride birleştirir. */
 function groupToGeometry(root) {
-  root.updateMatrixWorld(true);
+  root.updateWorldMatrix(true, true);
   const parts = [];
   root.traverse((o) => {
     if (o.isMesh && o.geometry) {
@@ -28,6 +29,29 @@ function groupToGeometry(root) {
   });
   if (!parts.length) throw new Error('Dosyada geometri bulunamadı');
   return parts.length === 1 ? parts[0] : mergeGeometries(parts, false);
+}
+
+/**
+ * 3MF'deki her yerleştirilmiş nesneyi ayrı döner: [{ geom, name, slot (0-3) }].
+ * AMS slotu Bambu / STLOgi'nin model_settings.config dosyasındaki "extruder" alanından okunur.
+ */
+export async function load3MFParts(file) {
+  const buf = await file.arrayBuffer();
+  const root = new ThreeMFLoader().parse(buf);
+  root.updateMatrixWorld(true);
+  const zip = unzipSync(new Uint8Array(buf), { filter: (f) => /(3dmodel\.model|model_settings\.config)$/i.test(f.name) });
+  const text = (re) => { const k = Object.keys(zip).find((n) => re.test(n)); return k ? strFromU8(zip[k]) : ''; };
+  const xml = (s) => new DOMParser().parseFromString(s, 'application/xml');
+  const ids = [...xml(text(/3dmodel\.model$/i)).getElementsByTagName('item')].map((el) => el.getAttribute('objectid'));
+  const extruder = new Map();
+  for (const obj of xml(text(/model_settings\.config$/i)).getElementsByTagName('object')) {
+    const m = [...obj.children].find((c) => c.getAttribute('key') === 'extruder');
+    if (m) extruder.set(obj.getAttribute('id'), +m.getAttribute('value'));
+  }
+  return root.children.map((child, i) => {
+    const n = extruder.get(ids[i]);
+    return { geom: groupToGeometry(child), name: child.name || '', slot: n >= 1 && n <= 4 ? n - 1 : 0 };
+  });
 }
 
 /** File nesnesini okur, BufferGeometry döner. */
