@@ -29,6 +29,6 @@
 - main.js'i (2000+ satır) parçalara bölmek: davranışı değiştirmez, hata riski taşır.
 
 ## F. Yalnızca senin yapabileceklerin
-- GitHub'da Dependabot uyarılarını açmak.
+- ~~GitHub'da Dependabot uyarılarını açmak.~~ Açık (2026-12-24'te kontrol edildi, açık uyarı yok).
 - Lisans kararı.
 - Bambu Studio, geçmeli kesim baskısı, telefon, internetsiz açılış, yedek aktarımı denemeleri.
