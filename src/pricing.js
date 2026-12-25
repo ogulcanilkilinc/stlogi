@@ -11,8 +11,10 @@ export const PRICE_DEFAULTS = {
   monthlyPrints: 20,
   failRate: 8,          // başarısız baskı / fire payı (%)
   extra: 0,             // ek malzeme (mıknatıs, vida, kutu…) TL
+  laborMode: 'hourly',  // hourly: saatlik ücret × dakika · fixed: sabit tutar
   wage: 150,            // saatlik emek (TL)
-  laborH: 0.25,         // bu iş için harcanan elle çalışma süresi (saat)
+  laborMin: 15,         // bu iş için harcanan elle çalışma süresi (dk)
+  laborFixed: 0,        // sabit işçilik tutarı (TL)
   profit: 50,           // kâr marjı (%)
   commission: 0,        // platform komisyonu (%)
   shipping: 0,          // kargo (TL, sipariş başına)
@@ -26,7 +28,7 @@ const EXTRA_WATT = { PLA: 0, PETG: 15, TPU: 10, ABS: 45, ASA: 45 };
 
 /**
  * Maliyet ve satış fiyatı.
- * inp: PRICE_DEFAULTS alanları + { grams, hours, purgeG, filPrice (TL/kg), material }
+ * inp: PRICE_DEFAULTS alanları + { filaments: [{ grams, price (TL/kg) }], hours, purgeG, material }
  * Tüm tutarlar TL. "Tabla başı" değerler bir baskı içindir; toplamlar plates ile çarpılır.
  */
 export function priceQuote(inp) {
@@ -34,9 +36,11 @@ export function priceQuote(inp) {
   const plates = Math.max(1, Math.floor(n(inp.plates) || 1));
   const parts = Math.max(1, Math.floor(n(inp.parts) || 1));
   const hours = Math.max(0, n(inp.hours));
-  const kgPrice = Math.max(0, n(inp.filPrice));
-
-  const filament = (Math.max(0, n(inp.grams)) / 1000) * kgPrice;
+  const rows = (inp.filaments || []).map((f) => ({ g: Math.max(0, n(f.grams)), price: Math.max(0, n(f.price)) }));
+  const grams = rows.reduce((a, r) => a + r.g, 0);
+  const filament = rows.reduce((a, r) => a + (r.g / 1000) * r.price, 0);
+  // Renk atığının fiyatı: satırların gram ağırlıklı ortalaması
+  const kgPrice = grams > 0 ? (filament / grams) * 1000 : (rows[0]?.price || 0);
   const purge = (Math.max(0, n(inp.purgeG)) / 1000) * kgPrice;
   const watt = Math.max(0, n(inp.watt)) + (EXTRA_WATT[inp.material] || 0);
   const electricity = (watt / 1000) * hours * Math.max(0, n(inp.kwh));
@@ -44,16 +48,23 @@ export function priceQuote(inp) {
   const maintenance = n(inp.monthlyPrints) > 0 ? n(inp.maintenance) / n(inp.monthlyPrints) : 0;
   const extra = Math.max(0, n(inp.extra));
   const sale = inp.purpose === 'sale';
-  const labor = sale ? Math.max(0, n(inp.laborH)) * Math.max(0, n(inp.wage)) : 0;
-  const material = filament + purge + electricity + wear + maintenance + extra;
-  const fail = (material + labor) * Math.max(0, n(inp.failRate)) / 100;
-  const cost = material + labor + fail; // tabla başı üretim maliyeti
+  const labor = !sale ? 0 : inp.laborMode === 'fixed'
+    ? Math.max(0, n(inp.laborFixed))
+    : (Math.max(0, n(inp.laborMin)) / 60) * Math.max(0, n(inp.wage));
+  const printing = filament + purge + electricity + wear + maintenance;
+  // Fire yalnızca baskıya işler: bozulan baskı kutu, ek malzeme ya da elle işçilik harcamaz
+  const fail = printing * Math.max(0, n(inp.failRate)) / 100;
+  const cost = printing + extra + labor + fail; // tabla başı üretim maliyeti
 
   const out = {
     plates, parts, pieces: plates * parts,
     lines: { filament, purge, electricity, wear, maintenance, extra, labor, fail },
     cost, costTotal: cost * plates, costPerPiece: cost / parts,
     watt,
+    grams, // tabla başı filament (atık hariç)
+    kWh: (watt / 1000) * hours * plates,
+    costPerGram: grams > 0 ? cost / (grams + Math.max(0, n(inp.purgeG))) : 0,
+    perSpool: grams > 0 ? Math.floor(1000 / (grams + Math.max(0, n(inp.purgeG)))) : 0, // 1 kg makaradan kaç tabla
   };
   if (!sale) return out;
 

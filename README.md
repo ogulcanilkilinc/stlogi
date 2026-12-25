@@ -45,7 +45,7 @@ güncellediğimde bir kez `Baslat.bat` çalıştırmanız yeni sürümü yükler
 - **🧵 Filament stoğu:** makaraları kaydet, AMS slotlarına bağla; baskı kaydında gramlar düşülür, yetmeyecekse uyarır, maliyet makaranın fiyatıyla hesaplanır
 - **Geçmeli kesim:** kesik yüze pim + yuva ya da iki yuva + ayrı pim
 - **Onar / Üçgen azalt:** küçük delikleri kapatır; ağır modeli hafifletir. Büyük STL okuma, destek ve baskı kontrolü arka planda çalışır
-- **PDF fiyat teklifi:** 💰 Maliyet → Satış fiyatı bölümünden (maliyet ve kâr teklifte görünmez)
+- **Fiyat teklifi:** 💰 Maliyet → Satış fiyatı: logo ve fotoğraflı PDF, metni kopyalama, WhatsApp / e-posta; teklifte nelerin görüneceği seçilir
 - **Baskı kaydı / kalibrasyon:** gerçek süre ve gramı gir; “Süre katsayısı” ve “Filament katsayısı” başarılı baskıların medyanına göre kendiliğinden ayarlanır
 
 ## Telefonda kullanma

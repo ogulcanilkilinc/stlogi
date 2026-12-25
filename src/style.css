@@ -185,6 +185,10 @@ body.viewer .vbtns button[hidden] { display: none; }
 .pccol { min-width: 0; }
 #priceModal:not(.sale) .saleOnly { display: none; }
 #pcResult { margin-top: 6px; }
+.pcrow { display: grid; grid-template-columns: 14px 1.4fr 1fr 1fr 26px; gap: 4px; align-items: end; margin-bottom: 4px; }
+.pcrow .swatch { align-self: center; }
+.pcrow .pcSpool { grid-column: 2 / 5; }
+#priceModal[data-labor="fixed"] .laborHourly, #priceModal:not([data-labor="fixed"]) .laborFixed { display: none; }
 #pcResult .sep2 { grid-column: 1 / -1; border-top: 1px solid var(--line); margin: 3px 0; }
 #pcResult .green { color: var(--accent); }
 @media (max-width: 900px) {

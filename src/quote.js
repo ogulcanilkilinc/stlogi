@@ -12,7 +12,8 @@ const loadImage = (url) => new Promise((res) => {
 });
 
 /**
- * d: { business, customer, item, qty, total (KDV dahil), vatAmt, shipping, delivery, note, thumb }
+ * d: { business, customer, item, qty, unit (birim fiyat görünsün mü), total (KDV dahil), vatAmt, shipping, delivery, note,
+ *      thumb, logo, photos: [dataURL], details: [[ad, değer]] }
  * Dönüş: tuval.
  */
 export async function drawQuote(d) {
@@ -27,8 +28,15 @@ export async function drawQuote(d) {
   };
   const line = (y, color = '#d5d9de') => { g.fillStyle = color; g.fillRect(90, y, W - 180, 2); };
 
-  text(d.business || 'Fiyat Teklifi', 90, 150, { size: 52, bold: true, max: 760 });
-  if (d.business) text('Fiyat Teklifi', 90, 200, { size: 30, color: '#5c636e' });
+  const logo = d.logo ? await loadImage(d.logo) : null;
+  let left = 90;
+  if (logo) {
+    const k = Math.min(200 / logo.width, 120 / logo.height);
+    g.drawImage(logo, 90, 100, logo.width * k, logo.height * k);
+    left += logo.width * k + 30;
+  }
+  text(d.business || 'Fiyat Teklifi', left, 150, { size: 52, bold: true, max: 850 - left });
+  if (d.business) text('Fiyat Teklifi', left, 200, { size: 30, color: '#5c636e' });
   const now = new Date();
   text(now.toLocaleDateString('tr-TR'), W - 90, 150, { align: 'right', size: 30 });
   text('15 gün geçerlidir', W - 90, 196, { align: 'right', size: 24, color: '#5c636e' });
@@ -36,12 +44,20 @@ export async function drawQuote(d) {
   if (d.customer) { text('Müşteri', 90, 310, { size: 24, color: '#5c636e' }); text(d.customer, 90, 352, { size: 34, max: W - 180 }); }
 
   let y = 420;
-  const img = d.thumb ? await loadImage(d.thumb) : null;
-  if (img) { g.drawImage(img, 90, y, 480, 300); y += 340; }
+  // Model görseli ve fotoğraflar tek sırada, oranları korunarak sığdırılır
+  const images = (await Promise.all([d.thumb, ...(d.photos || [])].filter(Boolean).map(loadImage))).filter(Boolean);
+  if (images.length) {
+    const slot = Math.min(480, (W - 180 - 20 * (images.length - 1)) / images.length);
+    images.forEach((img, i) => {
+      const k = Math.min(slot / img.width, 300 / img.height);
+      g.drawImage(img, 90 + i * (slot + 20), y, img.width * k, img.height * k);
+    });
+    y += 340;
+  }
 
   text('Açıklama', 90, y + 30, { size: 24, color: '#5c636e' });
   text('Adet', 760, y + 30, { size: 24, color: '#5c636e', align: 'right' });
-  text('Birim fiyat', 960, y + 30, { size: 24, color: '#5c636e', align: 'right' });
+  if (d.unit !== false) text('Birim fiyat', 960, y + 30, { size: 24, color: '#5c636e', align: 'right' });
   text('Tutar', W - 90, y + 30, { size: 24, color: '#5c636e', align: 'right' });
   line(y + 50);
   const goods = d.total - d.vatAmt; // KDV hariç
@@ -56,7 +72,7 @@ export async function drawQuote(d) {
     text(money(sum), W - 90, y, { align: 'right' });
     line(y + 30);
   };
-  row(d.item || '3D baskı parça', d.qty, productNet / d.qty, productNet);
+  row(d.item || '3D baskı parça', d.qty, d.unit !== false ? productNet / d.qty : null, productNet);
   if (ship > 0) row('Kargo', null, null, ship);
 
   const sum = (label, v, opts = {}) => { y += 60; text(label, 960, y, { align: 'right', ...opts }); text(money(v), W - 90, y, { align: 'right', ...opts }); };
@@ -64,7 +80,13 @@ export async function drawQuote(d) {
   if (vatFactor > 1.0001) { sum('Ara toplam', goods); sum(`KDV (%${Math.round((vatFactor - 1) * 100)})`, d.vatAmt); }
   sum('Genel toplam', d.total, { size: 36, bold: true });
 
-  y += 120;
+  y += 80;
+  for (const [k, v] of d.details || []) {
+    text(k, 90, y, { size: 24, color: '#5c636e' });
+    text(v, 700, y, { size: 24, align: 'right', max: 300 });
+    y += 34;
+  }
+  y += 40;
   if (d.delivery) { text(`Teslim süresi: ${d.delivery}`, 90, y, { max: W - 180 }); y += 50; }
   if (d.note) {
     // uzun notu satırlara böl

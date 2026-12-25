@@ -7,8 +7,11 @@ import { mergeById } from '../src/backup.js';
 import { repair } from '../src/repair.js';
 
 test('satış fiyatı: KDV ve komisyon toplamla tutarlı', () => {
-  const q = priceQuote({ ...PRICE_DEFAULTS, purpose: 'sale', grams: 100, hours: 5, filPrice: 700, commission: 10, material: 'PLA' });
+  const q = priceQuote({ ...PRICE_DEFAULTS, purpose: 'sale', filaments: [{ grams: 60, price: 500 }, { grams: 40, price: 1000 }], hours: 5, commission: 10, material: 'PLA', laborMin: 30, wage: 100 });
   assert.ok(Math.abs(q.lines.filament - 70) < 1e-9);
+  assert.equal(q.lines.labor, 50);
+  assert.equal(q.perSpool, 10);
+  assert.ok(Math.abs(q.lines.fail - (q.lines.filament + q.lines.electricity + q.lines.wear + q.lines.maintenance) * 0.08) < 1e-9);
   assert.ok(Math.abs(q.total - (q.costTotal + q.profit + q.shipping + q.commission + q.vatAmt)) < 1e-6);
   assert.ok(Math.abs(q.commission - q.total * 0.1) < 1e-6);
 });

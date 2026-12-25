@@ -355,11 +355,14 @@
           </div>
           <div id="pcSource" class="note"></div>
           <div class="grid2">
-            <label>Filament (g)<input type="number" id="pcGrams" min="0" step="0.1" /></label>
-            <label>Baskı süresi (saat)<input type="number" id="pcHours" min="0" step="0.05" /></label>
+            <label>Baskı süresi (saat)<input type="number" id="pcH" min="0" step="1" /></label>
+            <label>(dakika)<input type="number" id="pcM" min="0" max="59" step="1" /></label>
             <label title="AMS renk değişimi atığı; dilimlenmiş 3MF'de gram zaten bunu içerir">Renk atığı (g)<input type="number" id="pcPurge" min="0" step="0.1" value="0" /></label>
-            <label>Filament (₺/kg)<input type="number" id="pcFilPrice" min="0" step="any" /></label>
           </div>
+          <div class="sub">Filament</div>
+          <div id="pcRows"></div>
+          <div class="row"><button class="sm" id="pcAddRow">+ Malzeme ekle</button></div>
+          <div class="note">Stoğundaki makarayı seçersen fiyatı oradan gelir.</div>
           <div class="sub">Yazıcı ve elektrik</div>
           <div class="grid2">
             <label title="A1 baskı sırasında ortalama 80-110 W çeker (ısınma anı hariç)">Ortalama güç (W)<input type="number" id="pcWatt" min="0" /></label>
@@ -369,13 +372,15 @@
             <label title="Nozul, tabla, yağ, temizlik vb.">Aylık bakım (₺)<input type="number" id="pcMaint" min="0" /></label>
             <label>Ayda kaç baskı<input type="number" id="pcMonthly" min="1" /></label>
             <label title="Başarısız baskı, kesilen destek, ayar denemeleri için pay">Fire payı (%)<input type="number" id="pcFail" min="0" max="100" /></label>
-            <label title="Mıknatıs, vida, kutu, etiket…">Ek malzeme (₺)<input type="number" id="pcExtra" min="0" step="any" /></label>
+            <label title="Kutu, paket, mıknatıs, vida, etiket…">Kutu / ek malzeme (₺)<input type="number" id="pcExtra" min="0" step="any" /></label>
           </div>
           <div class="saleOnly">
             <div class="sub">Satış</div>
             <div class="grid2">
-              <label>Saatlik emek (₺)<input type="number" id="pcWage" min="0" /></label>
-              <label title="Hazırlık, destek temizleme, zımpara, paketleme">Elle çalışma (saat)<input type="number" id="pcLaborH" min="0" step="0.05" /></label>
+              <label>İşçilik<select id="pcLaborMode"><option value="hourly">Saatlik ücret × dakika</option><option value="fixed">Sabit tutar</option></select></label>
+              <label class="laborFixed">Sabit işçilik (₺)<input type="number" id="pcLaborFixed" min="0" step="any" /></label>
+              <label class="laborHourly">Saatlik ücret (₺)<input type="number" id="pcWage" min="0" /></label>
+              <label class="laborHourly" title="Hazırlık, destek temizleme, zımpara, paketleme">Harcanan süre (dk)<input type="number" id="pcLaborMin" min="0" step="1" /></label>
               <label>Kâr (%)<input type="number" id="pcProfit" min="0" /></label>
               <label title="Trendyol, Etsy vb. satış tutarından kestiği oran">Platform komisyonu (%)<input type="number" id="pcCommission" min="0" max="80" step="0.1" /></label>
               <label>Kargo (₺)<input type="number" id="pcShipping" min="0" step="any" /></label>
@@ -389,8 +394,25 @@
               <label>Teslim süresi<input type="text" id="pqDelivery" maxlength="40" placeholder="ör. 3 iş günü" /></label>
             </div>
             <label class="block">Not<input type="text" id="pqNote" maxlength="200" /></label>
-            <div class="row"><button class="sm" id="pqPdf">📄 PDF teklif indir</button></div>
-            <div class="note">Teklifte yalnızca satış fiyatı, KDV ve kargo görünür; maliyet ve kâr yazılmaz.</div>
+            <label class="block">Logon (bu cihazda hatırlanır)<input type="file" id="pqLogo" accept="image/*" /></label>
+            <label class="block">Ürün fotoğrafları (en çok 3)<input type="file" id="pqPhotos" accept="image/*" multiple /></label>
+            <div class="sub">Teklifte görünsün</div>
+            <div class="row wrap">
+              <label class="inline"><input type="checkbox" id="pqShowThumb" checked /> Model görseli</label>
+              <label class="inline"><input type="checkbox" id="pqShowDetails" /> Malzeme, süre, adet</label>
+              <label class="inline"><input type="checkbox" id="pqShowMachine" /> Makine</label>
+              <label class="inline"><input type="checkbox" id="pqShowUnit" checked /> Parça başı fiyat</label>
+              <label class="inline"><input type="checkbox" id="pqShowCost" /> Maliyet dökümü ve kâr</label>
+            </div>
+            <label class="block">Makine adı<input type="text" id="pqMachine" maxlength="40" /></label>
+            <div class="row wrap">
+              <button class="sm" id="pqPdf">📄 PDF teklif indir</button>
+              <button class="sm" id="pqCopy">Metni kopyala</button>
+              <button class="sm" id="pqWhats">WhatsApp'ta paylaş</button>
+              <button class="sm" id="pqMail">E-posta</button>
+              <button class="sm" id="pqLogoDel">Logoyu kaldır</button>
+            </div>
+            <div class="note">“Maliyet dökümü ve kâr” kapalıyken teklifte yalnızca satış fiyatı, KDV ve kargo görünür.</div>
           </div>
           <div class="sub">Adet</div>
           <div class="grid2">

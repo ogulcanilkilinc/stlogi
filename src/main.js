@@ -1892,11 +1892,71 @@ if ('serviceWorker' in navigator && import.meta.env.PROD) {
 const PC_FIELDS = {
   purpose: 'pcPurpose', watt: 'pcWatt', kwh: 'pcKwh', printerCost: 'pcPrinterCost', printerLife: 'pcPrinterLife',
   maintenance: 'pcMaint', monthlyPrints: 'pcMonthly', failRate: 'pcFail', extra: 'pcExtra', wage: 'pcWage',
-  laborH: 'pcLaborH', profit: 'pcProfit', commission: 'pcCommission', shipping: 'pcShipping', vat: 'pcVat',
+  laborMode: 'pcLaborMode', laborMin: 'pcLaborMin', laborFixed: 'pcLaborFixed', profit: 'pcProfit', commission: 'pcCommission', shipping: 'pcShipping', vat: 'pcVat',
   plates: 'pcPlates', parts: 'pcParts',
 };
 let pcSettings = { ...PRICE_DEFAULTS };
-try { Object.assign(pcSettings, JSON.parse(localStorage.getItem('stlogi.pricing')) || {}); } catch { /* yok say */ }
+try {
+  const s = JSON.parse(localStorage.getItem('stlogi.pricing')) || {};
+  if (s.laborH != null && s.laborMin == null) s.laborMin = Math.round(s.laborH * 60); // eski kayıt saat tutuyordu
+  delete s.laborH;
+  Object.assign(pcSettings, s);
+} catch { /* yok say */ }
+// Filament satırları: { type, grams, price (₺/kg), spool (makara id), color }
+let pcRows = [];
+const PC_TYPES = ['PLA', 'PLA+', 'PLA Silk', 'PETG', 'ABS', 'ASA', 'TPU', 'PLA-CF', 'PETG-CF', 'PA', 'PC', 'Destek', 'Diğer'];
+const profilePrice = () => { const p = readParams().price; return p != null ? Math.round(p) : ''; };
+function pcDrawRows() {
+  const box = $('pcRows');
+  box.innerHTML = '';
+  const spools = stock.listSpools();
+  pcRows.forEach((r, i) => {
+    const el = document.createElement('div');
+    el.className = 'pcrow';
+    el.innerHTML = `<i class="swatch"></i>
+      <label>Tür<select class="pcType"></select></label>
+      <label>Gram<input type="number" class="pcG" min="0" step="0.1" /></label>
+      <label>₺/kg<input type="number" class="pcP" min="0" step="any" /></label>
+      <button class="sm pcDel" title="Satırı sil">✕</button>
+      <select class="pcSpool"></select>`;
+    const sw = el.querySelector('.swatch'), type = el.querySelector('.pcType'), sel = el.querySelector('.pcSpool');
+    sw.style.background = r.color || 'transparent';
+    for (const t of PC_TYPES.includes(r.type) ? PC_TYPES : [r.type, ...PC_TYPES]) type.add(new Option(t, t));
+    type.value = r.type;
+    sel.add(new Option('Stoktan makara seç (isteğe bağlı)', ''));
+    for (const s of spools) sel.add(new Option(`${s.name} · ${s.price ? s.price + ' ₺/kg' : 'fiyatsız'}`, s.id));
+    sel.value = r.spool || '';
+    sel.hidden = !spools.length;
+    el.querySelector('.pcG').value = r.grams;
+    el.querySelector('.pcP').value = r.price;
+    type.onchange = () => { r.type = type.value; pcRender(); };
+    el.querySelector('.pcG').oninput = (e) => (r.grams = e.target.value);
+    el.querySelector('.pcP').oninput = (e) => (r.price = e.target.value);
+    sel.onchange = () => {
+      const s = spools.find((x) => x.id === sel.value);
+      r.spool = sel.value || null;
+      if (s) { r.type = s.material; r.color = s.color; if (s.price) r.price = s.price; }
+      pcDrawRows(); pcRender();
+    };
+    el.querySelector('.pcDel').onclick = () => { pcRows.splice(i, 1); if (!pcRows.length) pcAddRow(); else { pcDrawRows(); pcRender(); } };
+    box.appendChild(el);
+  });
+}
+function pcAddRow() {
+  pcRows.push({ type: $('material').value, grams: 0, price: profilePrice(), spool: null, color: null });
+  pcDrawRows(); pcRender();
+}
+/** Dosyadaki filamente en yakın renkte, aynı türden, fiyatlı makarayı bulur. */
+function matchSpool(type, color) {
+  const c = new THREE.Color(color);
+  const dist = (s) => { const d = new THREE.Color(s.color); return Math.hypot(c.r - d.r, c.g - d.g, c.b - d.b); };
+  return stock.listSpools().filter((s) => s.price > 0 && type.toUpperCase().startsWith(s.material)).sort((a, b) => dist(a) - dist(b))[0] || null;
+}
+function pcSetHours(h) {
+  const min = Math.round(h * 60);
+  $('pcH').value = Math.floor(min / 60);
+  $('pcM').value = min % 60;
+}
 const tl = (v) => v.toLocaleString('tr-TR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' ₺';
 let pcLast = null;
 let pcSig = null; // pencere son dolduğunda sahnenin tahmini: model ya da ayar değiştiyse yeniden doldurulur
@@ -1909,23 +1969,37 @@ function pcSceneSig() {
 function pcFillForm() {
   for (const [k, id] of Object.entries(PC_FIELDS)) $(id).value = pcSettings[k];
   $('priceModal').classList.toggle('sale', pcSettings.purpose === 'sale');
+  $('priceModal').dataset.labor = pcSettings.laborMode;
 }
 function pcFromScene() {
   if (!objects.length) { $('pcSource').textContent = 'Sahnede model yok: gram ve süreyi elle gir ya da dilimlenmiş dosya oku.'; return; }
   const { e, p, ams, plates } = sceneEstimate();
   const n = plates.filter(Boolean).length;
   if (n > 1) $('pcPlates').value = 1; // tahmin tüm plakaların toplamı: tabla adediyle bir daha çarpılmasın
-  $('pcGrams').value = e.grams.toFixed(1);
-  $('pcHours').value = (e.sec / 3600).toFixed(2);
+  // Slot başına bir satır; destek gramı slot paylarına dağıtılır
+  const sum = ams.perSlot.reduce((a, b) => a + b, 0) || 1;
+  const link = stock.loadSlotSpools(), spools = stock.listSpools();
+  pcRows = ams.used.map((i) => {
+    const s = spools.find((x) => x.id === link[i]);
+    return {
+      type: s?.material || p.material, grams: +((e.grams * ams.perSlot[i]) / sum).toFixed(1),
+      price: s?.price || profilePrice(), spool: s?.id || null, color: slots[i],
+    };
+  });
+  pcDrawRows();
+  pcSetHours(e.sec / 3600);
   $('pcPurge').value = ams.wasteGrams.toFixed(1);
-  if (p.price != null) $('pcFilPrice').value = Math.round(p.price);
   $('pcSource').textContent = `Kaynak: STLOgi tahmini (${n > 1 ? `${n} plakanın toplamı, ` : ''}${p.material}, ${p.layerH} mm, %${p.infill} doluluk). Kesin değer için dilimlenmiş dosyayı oku.`;
 }
 function pcRender() {
-  for (const [k, id] of Object.entries(PC_FIELDS)) pcSettings[k] = k === 'purpose' ? $(id).value : +$(id).value;
+  for (const [k, id] of Object.entries(PC_FIELDS)) pcSettings[k] = k === 'purpose' || k === 'laborMode' ? $(id).value : +$(id).value;
+  $('priceModal').dataset.labor = pcSettings.laborMode;
   try { localStorage.setItem('stlogi.pricing', JSON.stringify(pcSettings)); } catch { /* yok say */ }
   $('priceModal').classList.toggle('sale', pcSettings.purpose === 'sale');
-  const inp = { ...pcSettings, grams: +$('pcGrams').value, hours: +$('pcHours').value, purgeG: +$('pcPurge').value, filPrice: +$('pcFilPrice').value, material: $('material').value };
+  const inp = {
+    ...pcSettings, filaments: pcRows, hours: +$('pcH').value + +$('pcM').value / 60, purgeG: +$('pcPurge').value,
+    material: pcRows[0]?.type || $('material').value,
+  };
   const q = priceQuote(inp);
   pcLast = { q, inp };
   const L = q.lines, k = q.plates > 1 ? ` (×${q.plates} tabla)` : '';
@@ -1949,15 +2023,23 @@ function pcRender() {
       ${q.pieces > 1 ? `<span class="k">Parça başı satış</span><span class="v">${tl(q.perPiece)}</span>` : ''}
       <span class="k green">Cebine kalan (kâr + emek)</span><span class="v green">${tl(q.pocket)}</span>`;
   }
+  if (q.grams > 0) {
+    h += `
+      <span class="sep2"></span>
+      <span class="k">Gram başı maliyet</span><span class="v">${tl(q.costPerGram)}</span>
+      <span class="k">Enerji tüketimi</span><span class="v">${q.kWh.toFixed(2)} kWh</span>
+      <span class="k">1 kg makaradan</span><span class="v">${q.perSpool} tabla</span>`;
+  }
   $('pcResult').innerHTML = h;
   const warn = [];
-  if (!(inp.grams > 0) || !(inp.hours > 0)) warn.push('Filament gramı ve baskı süresini gir (ya da sahneden / dosyadan al).');
-  if (!(inp.filPrice > 0)) warn.push('Filament kilogram fiyatı boş.');
+  if (!(q.grams > 0) || !(inp.hours > 0)) warn.push('Filament gramı ve baskı süresini gir (ya da sahneden / dosyadan al).');
+  if (pcRows.some((r) => +r.grams > 0 && !(+r.price > 0))) warn.push('Filament kilogram fiyatı boş.');
   $('pcWarn').textContent = warn.join(' ');
 }
 $('btnPrice').onclick = () => {
   pcFillForm();
-  if (!$('pcFilPrice').value) { const p = readParams(); if (p.price != null) $('pcFilPrice').value = Math.round(p.price); }
+  if (!pcRows.length) pcRows = [{ type: $('material').value, grams: 0, price: profilePrice(), spool: null, color: null }];
+  pcDrawRows(); // stok değişmiş olabilir
   const sig = pcSceneSig();
   if (sig !== pcSig) {
     pcSig = sig;
@@ -1971,6 +2053,7 @@ $('pcClose').onclick = () => ($('priceModal').hidden = true);
 $('priceModal').addEventListener('pointerdown', (e) => { if (e.target === $('priceModal')) $('priceModal').hidden = true; });
 $('priceModal').addEventListener('input', pcRender);
 $('pcFromScene').onclick = () => { pcFromScene(); pcRender(); };
+$('pcAddRow').onclick = pcAddRow;
 if (matchMedia('(pointer: coarse)').matches) $('pcFile').removeAttribute('accept');
 $('pcFromFile').onclick = () => $('pcFile').click();
 $('pcFile').addEventListener('change', async (e) => {
@@ -1979,8 +2062,15 @@ $('pcFile').addEventListener('change', async (e) => {
   if (!f) return;
   try {
     const r = await readSliced(f);
-    $('pcGrams').value = r.grams.toFixed(1);
-    $('pcHours').value = r.hours.toFixed(2);
+    // Her filament ayrı satır; dosyada ayrıntı yoksa (G-code) tek satır
+    const each = r.filaments.reduce((a, x) => a + x.grams, 0);
+    const list = each > 0 && Math.abs(each - r.grams) <= r.grams * 0.02 ? r.filaments : [{ type: $('material').value, color: null, grams: r.grams }];
+    pcRows = list.map((x) => {
+      const s = x.color ? matchSpool(x.type, x.color) : null;
+      return { type: x.type === '?' ? $('material').value : x.type, grams: +x.grams.toFixed(1), price: s?.price || profilePrice(), spool: s?.id || null, color: x.color };
+    });
+    pcDrawRows();
+    pcSetHours(r.hours);
     $('pcPurge').value = 0; // dilimleyicinin gramı renk atığını zaten içerir
     $('pcPlates').value = 1; // dosyadaki değerler tüm plakaların toplamı
     const fil = r.filaments.length ? ' · ' + r.filaments.map((x) => `${x.type} ${x.grams.toFixed(1)} g`).join(', ') : '';
@@ -1990,24 +2080,99 @@ $('pcFile').addEventListener('change', async (e) => {
     toast(err.message, true);
   }
 });
-const QUOTE_FIELDS = { business: 'pqBusiness', delivery: 'pqDelivery', note: 'pqNote' }; // cihazda hatırlanır
+const QUOTE_FIELDS = { business: 'pqBusiness', delivery: 'pqDelivery', note: 'pqNote', machine: 'pqMachine' }; // cihazda hatırlanır
+const QUOTE_SHOWS = ['pqShowThumb', 'pqShowDetails', 'pqShowMachine', 'pqShowUnit', 'pqShowCost'];
+let quoteLogo = null, quotePhotos = [];
 try {
   const s = JSON.parse(localStorage.getItem('stlogi.quote')) || {};
   for (const [k, id] of Object.entries(QUOTE_FIELDS)) $(id).value = s[k] || '';
+  for (const id of QUOTE_SHOWS) if (typeof s[id] === 'boolean') $(id).checked = s[id];
+  quoteLogo = localStorage.getItem('stlogi.quoteLogo');
 } catch { /* yok say */ }
-$('pqPdf').onclick = async () => {
-  if (!pcLast || !(pcLast.q.total > 0) || !(pcLast.inp.grams > 0)) { toast('Önce gram ve süreyi girip fiyatı hesaplat.', true); return; }
-  const { q } = pcLast;
-  const saved = Object.fromEntries(Object.entries(QUOTE_FIELDS).map(([k, id]) => [k, $(id).value.trim()]));
-  try { localStorage.setItem('stlogi.quote', JSON.stringify(saved)); } catch { /* yok say */ }
+if (!$('pqMachine').value) $('pqMachine').value = 'Bambu Lab A1';
+
+/** Seçilen resmi küçültüp data URL'ye çevirir. */
+async function shrinkImage(file, max, type) {
+  const bmp = await createImageBitmap(file);
+  const k = Math.min(1, max / Math.max(bmp.width, bmp.height));
+  const c = document.createElement('canvas');
+  c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+  c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+  return c.toDataURL(type, 0.85);
+}
+$('pqLogo').addEventListener('change', async (e) => {
+  const f = e.target.files[0];
+  if (!f) return;
   try {
-    const blob = await quotePdf({
-      ...saved, customer: $('pqCustomer').value.trim(), item: $('pqItem').value.trim() || objects[0]?.userData.name,
-      qty: q.pieces, total: q.total, vatAmt: q.vatAmt, shipping: q.shipping, thumb: objects.length ? captureThumb(480, 300) : null,
-    });
-    download(blob, `teklif-${new Date().toISOString().slice(0, 10)}.pdf`);
+    quoteLogo = await shrinkImage(f, 320, 'image/png');
+    localStorage.setItem('stlogi.quoteLogo', quoteLogo);
+  } catch (err) { console.error(err); toast('Logo okunamadı.', true); }
+});
+$('pqLogoDel').onclick = () => { quoteLogo = null; $('pqLogo').value = ''; localStorage.removeItem('stlogi.quoteLogo'); toast('Logo kaldırıldı.'); };
+$('pqPhotos').addEventListener('change', async (e) => {
+  try { quotePhotos = await Promise.all([...e.target.files].slice(0, 3).map((f) => shrinkImage(f, 800, 'image/jpeg'))); }
+  catch (err) { console.error(err); quotePhotos = []; toast('Fotoğraf okunamadı.', true); }
+});
+
+/** Teklifin ortak verisi (PDF, metin). Fiyat hazır değilse null. */
+function quoteData() {
+  if (!pcLast || !(pcLast.q.total > 0) || !(pcLast.q.grams > 0)) { toast('Önce gram ve süreyi girip fiyatı hesaplat.', true); return null; }
+  const { q, inp } = pcLast;
+  const saved = Object.fromEntries(Object.entries(QUOTE_FIELDS).map(([k, id]) => [k, $(id).value.trim()]));
+  for (const id of QUOTE_SHOWS) saved[id] = $(id).checked;
+  try { localStorage.setItem('stlogi.quote', JSON.stringify(saved)); } catch { /* yok say */ }
+  const details = [];
+  if (saved.pqShowDetails) {
+    const types = [...new Set(pcRows.filter((r) => +r.grams > 0).map((r) => r.type))].join(', ');
+    details.push(['Malzeme', `${types} · ${((q.grams + inp.purgeG) * q.plates).toFixed(0)} g`], ['Baskı süresi', formatTime(inp.hours * 3600 * q.plates)], ['Adet', String(q.pieces)]);
+  }
+  if (saved.pqShowMachine && saved.machine) details.push(['Makine', saved.machine]);
+  if (saved.pqShowCost) {
+    const L = q.lines, all = (v) => tl(v * q.plates);
+    details.push(['Filament', all(L.filament + L.purge)], ['Yıpranma, bakım ve elektrik', all(L.wear + L.maintenance + L.electricity)],
+      ['Fire', all(L.fail)], ['İşçilik', all(L.labor)], ['Kutu / ek malzeme', all(L.extra)], ['Toplam maliyet', tl(q.costTotal)], ['Kâr', tl(q.profit)]);
+  }
+  return {
+    business: saved.business, delivery: saved.delivery, note: saved.note, logo: quoteLogo, photos: quotePhotos, details,
+    customer: $('pqCustomer').value.trim(), item: $('pqItem').value.trim() || objects[0]?.userData.name || '3D baskı parça',
+    qty: q.pieces, unit: saved.pqShowUnit, total: q.total, vatAmt: q.vatAmt, shipping: q.shipping,
+    thumb: saved.pqShowThumb && objects.length ? captureThumb(480, 300) : null,
+  };
+}
+function quoteText(d) {
+  return [
+    d.business ? `${d.business} — Fiyat Teklifi` : 'Fiyat Teklifi',
+    d.customer ? `Müşteri: ${d.customer}` : null,
+    `${d.item} × ${d.qty}`,
+    ...d.details.map(([k, v]) => `${k}: ${v}`),
+    d.unit && d.qty > 1 ? `Parça başı: ${tl((d.total - d.shipping) / d.qty)}` : null,
+    d.shipping > 0 ? `Kargo dahil: ${tl(d.shipping)}` : null,
+    `Toplam${d.vatAmt > 0 ? ' (KDV dahil)' : ''}: ${tl(d.total)}`,
+    d.delivery ? `Teslim süresi: ${d.delivery}` : null,
+    d.note || null,
+  ].filter(Boolean).join('\n');
+}
+$('pqPdf').onclick = async () => {
+  const d = quoteData();
+  if (!d) return;
+  try {
+    download(await quotePdf(d), `teklif-${new Date().toISOString().slice(0, 10)}.pdf`);
     toast('Teklif PDF olarak indirildi.');
   } catch (err) { console.error(err); toast('PDF oluşturulamadı: ' + err.message, true); }
+};
+$('pqCopy').onclick = async () => {
+  const d = quoteData();
+  if (!d) return;
+  try { await navigator.clipboard.writeText(quoteText(d)); toast('Teklif metni kopyalandı.'); }
+  catch { toast('Kopyalanamadı; tarayıcı izin vermedi.', true); }
+};
+$('pqWhats').onclick = () => {
+  const d = quoteData();
+  if (d) window.open(`https://wa.me/?text=${encodeURIComponent(quoteText(d))}`, '_blank', 'noopener');
+};
+$('pqMail').onclick = () => {
+  const d = quoteData();
+  if (d) location.href = `mailto:?subject=${encodeURIComponent('Fiyat teklifi: ' + d.item)}&body=${encodeURIComponent(quoteText(d))}`;
 };
 $('pcReset').onclick = () => { pcSettings = { ...PRICE_DEFAULTS, purpose: pcSettings.purpose }; pcFillForm(); pcRender(); };
 $('pcCopy').onclick = async () => {
@@ -2015,7 +2180,7 @@ $('pcCopy').onclick = async () => {
   const { q, inp } = pcLast;
   const lines = [
     `STLOgi maliyet özeti — ${new Date().toLocaleDateString('tr-TR')}`,
-    `Filament: ${inp.grams} g${inp.purgeG > 0 ? ` + ${inp.purgeG} g atık` : ''} · Süre: ${formatTime(inp.hours * 3600)} · ${q.plates} tabla × ${q.parts} parça`,
+    `Filament: ${q.grams.toFixed(1)} g${inp.purgeG > 0 ? ` + ${inp.purgeG} g atık` : ''} · Süre: ${formatTime(inp.hours * 3600)} · ${q.plates} tabla × ${q.parts} parça`,
     `Üretim maliyeti: ${tl(q.costTotal)}${q.pieces > 1 ? ` (parça başı ${tl(q.costTotal / q.pieces)})` : ''}`,
   ];
   if (inp.purpose === 'sale') lines.push(`Satış fiyatı (KDV dahil): ${tl(q.total)}${q.pieces > 1 ? ` (parça başı ${tl(q.perPiece)})` : ''}`);
