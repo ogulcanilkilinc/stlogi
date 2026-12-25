@@ -93,6 +93,8 @@ const parseDur = (s) => {
   return t;
 };
 
+const NOT_SLICED = 'Bu 3MF\'te süre ve gram yok (proje dosyası). Bambu Studio\'da dilimledikten sonra "Baskı tablasını yazdır" yanındaki oktan dilimlenmiş dosyayı dışa aktarın (.gcode.3mf) ve onu seçin.';
+
 /**
  * Dilimlenmiş dosyadan gerçek gram ve süreyi okur:
  * Bambu Studio / OrcaSlicer .3mf (Metadata/slice_info.config) ya da .gcode başlığı (Bambu, Orca, Prusa, Cura).
@@ -103,7 +105,7 @@ export async function readSliced(file) {
   if (name.endsWith('.3mf')) {
     const zip = unzipSync(new Uint8Array(await file.arrayBuffer()), { filter: (f) => /slice_info\.config$/i.test(f.name) });
     const key = Object.keys(zip)[0];
-    if (!key) throw new Error('Bu 3MF dilimlenmemiş. Bambu Studio\'da "Dilimle"den sonra "Plakayı dışa aktar / Dilimlenmiş dosyayı kaydet" ile kaydedin.');
+    if (!key) throw new Error(NOT_SLICED);
     const xml = strFromU8(zip[key]);
     let sec = 0, grams = 0, plates = 0;
     const filaments = [];
@@ -122,7 +124,7 @@ export async function readSliced(file) {
       }
       grams += wg || fg;
     }
-    if (!plates) throw new Error('Dosyada dilim bilgisi bulunamadı.');
+    if (!plates) throw new Error(NOT_SLICED); // proje dosyasında ayar dosyası var ama plaka bilgisi yok
     return { grams, hours: sec / 3600, plates, filaments, source: `Bambu/Orca 3MF (${plates} plaka)` };
   }
   if (/\.(gcode|gco|g)$/.test(name)) {

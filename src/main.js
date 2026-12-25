@@ -2078,6 +2078,7 @@ $('pcFile').addEventListener('change', async (e) => {
     pcRender();
   } catch (err) {
     toast(err.message, true);
+    $('pcSource').textContent = err.message; // bildirim kısa sürer: uyarı pencerede de kalsın
   }
 });
 const QUOTE_FIELDS = { business: 'pqBusiness', delivery: 'pqDelivery', note: 'pqNote', machine: 'pqMachine' }; // cihazda hatırlanır
